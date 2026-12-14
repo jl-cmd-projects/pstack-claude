@@ -110,7 +110,7 @@
     },
     "plugins/pstack/skills/poteto-mode/playbooks/feature.md": {
       "kind": "policy",
-      "why": "Gives every file-writing delegate its own worktree, based on the branch's HEAD when it builds on unmerged commits, forbids writing in a worktree a delegate still holds, and lands each PR on trunk before the next PR opens, while delegates inside one PR may build on its unmerged commits.",
+      "why": "Gives every file-writing delegate its own worktree, based on the branch's HEAD when it builds on unmerged commits, forbids writing in a worktree a delegate still holds, and lands each PR on trunk through Shipping before the next PR opens, while delegates inside one PR may build on its unmerged commits.",
       "since": "0.9.39",
       "upstream": "not-proposed"
     },
