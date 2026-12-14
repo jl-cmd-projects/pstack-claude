@@ -29,15 +29,20 @@ To change a patched file, edit it in place, then rewrite its patch from the sync
 
 ```sh
 git fetch --depth=1 https://github.com/michael-denyer/pstack-claude.git "$(cat .github/upstream-commit)"
-git add --intent-to-add -- plugins/pstack/skills/reflect/
-git diff --no-color --src-prefix=a/ --dst-prefix=b/ FETCH_HEAD -- plugins/pstack/skills/reflect/ > fork/patches/reflect-close-all.patch
+git add --intent-to-add -- plugins/pstack/skills/poteto-mode/
+git diff --no-color --src-prefix=a/ --dst-prefix=b/ FETCH_HEAD -- plugins/pstack/skills/poteto-mode/ > fork/patches/poteto-mode-haiku-slim.patch
 ```
 
-Two patches change `plugins/pstack/skills/poteto-mode/`: `poteto-mode-haiku-slim.patch` and then `poteto-mode-ship-direct-to-main.patch`. Rewrite the later one against the tree without it, which HEAD gives once its patch is reversed:
+Two patches change `plugins/pstack/skills/poteto-mode/`, and the sync applies `poteto-mode-haiku-slim.patch` first. Before you rewrite `poteto-mode-haiku-slim.patch` with the commands above, take the later patch out of the working tree with `git apply -R fork/patches/poteto-mode-ship-direct-to-main.patch`, and put it back with `git apply fork/patches/poteto-mode-ship-direct-to-main.patch` after. To rewrite `poteto-mode-ship-direct-to-main.patch`, diff against the committed tree with that patch reversed. Each command runs only when the one before it passes, so a failed step leaves the patch file as it was:
 
 ```sh
-base=$(GIT_INDEX_FILE=$(mktemp -u) sh -c 'git read-tree HEAD && git show HEAD:fork/patches/poteto-mode-ship-direct-to-main.patch | git apply -R --cached && git write-tree')
-git diff --no-color --src-prefix=a/ --dst-prefix=b/ "$base" -- plugins/pstack/skills/poteto-mode/ > fork/patches/poteto-mode-ship-direct-to-main.patch
+idx=$(mktemp -u) &&
+  git show HEAD:fork/patches/poteto-mode-ship-direct-to-main.patch > "$idx.patch" &&
+  GIT_INDEX_FILE=$idx git read-tree HEAD &&
+  GIT_INDEX_FILE=$idx git apply -R --cached "$idx.patch" &&
+  base=$(GIT_INDEX_FILE=$idx git write-tree) &&
+  git diff --no-color --src-prefix=a/ --dst-prefix=b/ "$base" -- plugins/pstack/skills/poteto-mode/ > "$idx.new" &&
+  mv "$idx.new" fork/patches/poteto-mode-ship-direct-to-main.patch
 ```
 
 ## Evals
