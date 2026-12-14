@@ -34,6 +34,41 @@ index 6ec43ac..8f19159 100644
  
 -**Reply:** list each PR with its verdict, in place of what is merge-ready for the operator's click.
 +**Reply:** list each PR with its verdict, and each waiting PR with the PR it waits on, in place of what is merge-ready for the operator's click.
+diff --git a/plugins/pstack/skills/poteto-mode/playbooks/feature.md b/plugins/pstack/skills/poteto-mode/playbooks/feature.md
+index a582f07..1816d80 100644
+--- a/plugins/pstack/skills/poteto-mode/playbooks/feature.md
++++ b/plugins/pstack/skills/poteto-mode/playbooks/feature.md
+@@ -11,7 +11,7 @@
+    - **Smallest safe decomposition.** If one worker is best, name why.
+ 4. Delegate code-writing to a subagent using your configured feature model (default in poteto-mode's Models section) with a specific scope (file paths, named data shape and its organizing structure per **principle-model-the-domain**, a state machine over scattered booleans, a table/registry over branching, a typed model over repeated shape assumptions, chosen before the delegate writes logic, and success criteria). Pick each subagent's reasoning level for the job, per the Subagents section. When the implementation admits multiple valid shapes (error handling, abstraction layer, test structure), delegate via the **arena** skill instead so the runners surface the alternatives and the cross-judge guards the pick. Mandatory: no skip-with-reason escape, and Laziness Protocol does not override it (the gain is review separation, not lines saved). A subagent forbidden to spawn satisfies this by owning the diff directly with the same review separation. No "standing by" reply that waits on a nested agent. **Give every file-writing delegate its own worktree** (spawn it with `isolation: "worktree"`, or hand it an exclusive branch), and do not write files or run a suite in a worktree a delegate still holds. On Claude Code, `isolation: "worktree"` branches from the remote default branch unless the `worktree.baseRef` setting is `"head"`. When the delegate builds on commits the default branch lacks, commit them, create its worktree with `git worktree add <path> -b <delegate-branch> HEAD`, and name that base commit in the brief. Fencing a file in the brief's prose is not a lock (**principle-separate-before-serializing-shared-state**). Surgical edits, re-ground against the source for upstream-derived files. Port shared-primitive improvements to all consumers and verify each. Commit liberally.
+ 5. Verify on the matching surface. "Inconclusive" or wrong-surface is not a pass. Flag it.
+-6. Rebase into small, ordered commits. Stack follow-ups.
++6. Rebase into small, ordered commits. Land each slice on trunk before you start the next.
+    Use the **sequence-verifiable-units** principle skill, building, verifying, and committing each small unit before the next.
+ 7. If the design is contested, `interrogate` before shipping.
+ 8. Run **Opening a PR**.
+diff --git a/plugins/pstack/skills/poteto-mode/playbooks/hillclimb.md b/plugins/pstack/skills/poteto-mode/playbooks/hillclimb.md
+index 4c21aa5..e0c1aa6 100644
+--- a/plugins/pstack/skills/poteto-mode/playbooks/hillclimb.md
++++ b/plugins/pstack/skills/poteto-mode/playbooks/hillclimb.md
+@@ -16,6 +16,6 @@ Core discipline: one change, one measurement, keep or revert. Never stack untest
+    Each iteration ends in a check before the next begins (the **sequence-verifiable-units** principle skill). If the run is unattended, borrow only the wake mechanism from the Autonomous run playbook (`playbooks/autonomous-run.md`), not its stop rule.
+ 6. Push past the first plateau. On a stall, several rejects in a row, pivot category, combine near-misses, re-read the source, or try something more radical before concluding the hill is climbed. Correctness and simplicity outrank the number. Revert a win that breaks behavior, and keep a simplification that holds the number (the **laziness-protocol** principle skill).
+ 7. Stop when the predicate is met, or when the remaining ideas are marginal and not worth their cost. Don't relax the predicate to meet it, and don't quit while cheap untried hypotheses remain. If you are stuck, surface it instead of spinning.
+-8. Run **Opening a PR** with the accepted commits stacked in the order they landed.
++8. Run **Opening a PR** with the accepted commits in the order they landed.
+ 
+ **Reply:** the metric and target, baseline to final with the percent delta, iterations run (kept vs reverted), each accepted fix on one line, the `decision.tsv` path, and the best idea you would try next if pushed further.
+diff --git a/plugins/pstack/skills/poteto-mode/playbooks/opening-a-pr.md b/plugins/pstack/skills/poteto-mode/playbooks/opening-a-pr.md
+index 1529a17..8dfa7ff 100644
+--- a/plugins/pstack/skills/poteto-mode/playbooks/opening-a-pr.md
++++ b/plugins/pstack/skills/poteto-mode/playbooks/opening-a-pr.md
+@@ -6,4 +6,4 @@ Work from a git worktree off trunk, and keep unrelated work out of it. Rebase in
+ 
+ Title: `type(scope): subject`, naming a real symbol when one carries the change. Body: a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why`, `## What changed`, `## Scope`, `## Tradeoffs` (only rejected alternatives a reviewer would otherwise ask about), `## Blast Radius`, `## Verification`.
+ 
+-Stack follow-ups by base branch. Open PRs ready, through the run's PR tool with `draft: false`. Without one, use `gh pr create` without `--draft`, or `origin pr create --status open` when Origin's CLI resolves the repository. Opening a PR does not start a babysit.
++Base each PR on trunk. A follow-up that builds on another PR branches from trunk after that PR merges, per `autopilot-stack.md`. Open PRs ready, through the run's PR tool with `draft: false`. Without one, use `gh pr create` without `--draft`, or `origin pr create --status open` when Origin's CLI resolves the repository. Opening a PR does not start a babysit.
 diff --git a/plugins/pstack/skills/poteto-mode/playbooks/shipping.md b/plugins/pstack/skills/poteto-mode/playbooks/shipping.md
 index b0bb82b..79918c3 100644
 --- a/plugins/pstack/skills/poteto-mode/playbooks/shipping.md

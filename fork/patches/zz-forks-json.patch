@@ -1,5 +1,5 @@
 diff --git a/tools/forks.json b/tools/forks.json
-index 256f905..b302b60 100644
+index 256f905..f799e6d 100644
 --- a/tools/forks.json
 +++ b/tools/forks.json
 @@ -12,9 +12,15 @@
@@ -72,7 +72,34 @@ index 256f905..b302b60 100644
        "since": "0.9.34",
        "upstream": "not-proposed"
      },
-@@ -104,7 +140,7 @@
+@@ -74,10 +110,16 @@
+     },
+     "plugins/pstack/skills/poteto-mode/playbooks/feature.md": {
+       "kind": "policy",
+-      "why": "Gives every file-writing delegate its own worktree, based on the branch's HEAD when it builds on unmerged commits, and forbids writing in a worktree a delegate still holds.",
++      "why": "Gives every file-writing delegate its own worktree, based on the branch's HEAD when it builds on unmerged commits, forbids writing in a worktree a delegate still holds, and lands each slice on trunk before the next starts.",
+       "since": "0.9.39",
+       "upstream": "not-proposed"
+     },
++    "plugins/pstack/skills/poteto-mode/playbooks/hillclimb.md": {
++      "kind": "policy",
++      "why": "Opens the accepted commits in the order they landed, with no stacked base, so each one can land on trunk.",
++      "since": "0.9.155",
++      "upstream": "not-proposed"
++    },
+     "plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md": {
+       "kind": "port-feature",
+       "why": "Plans resolve the driver skill through the Non-negotiables and run each live box through it in its own worktree, instead of through Cursor's control-ui or control-cli.",
+@@ -86,7 +128,7 @@
+     },
+     "plugins/pstack/skills/poteto-mode/playbooks/opening-a-pr.md": {
+       "kind": "policy",
+-      "why": "Requires stopping every live agent that holds a worktree before committing, merging, or deploying from it.",
++      "why": "Requires stopping every live agent that holds a worktree before committing, merging, or deploying from it, and bases each PR on trunk, so a follow-up branches from trunk after the PR it builds on merges.",
+       "since": "0.9.10",
+       "upstream": "not-proposed"
+     },
+@@ -104,7 +146,7 @@
      },
      "plugins/pstack/skills/poteto-mode/playbooks/shipping.md": {
        "kind": "policy",
@@ -81,7 +108,7 @@ index 256f905..b302b60 100644
        "since": "0.9.34",
        "upstream": "not-proposed"
      },
-@@ -206,13 +242,13 @@
+@@ -206,13 +248,13 @@
      },
      "plugins/pstack/skills/recall/SKILL.md": {
        "kind": "policy",
@@ -97,7 +124,7 @@ index 256f905..b302b60 100644
        "since": "0.1.0",
        "upstream": "not-proposed"
      },
-@@ -224,7 +260,7 @@
+@@ -224,7 +266,7 @@
      },
      "plugins/pstack/skills/show-me-your-work/SKILL.md": {
        "kind": "policy",
@@ -106,7 +133,7 @@ index 256f905..b302b60 100644
        "since": "0.9.41",
        "upstream": "not-proposed"
      },
-@@ -270,18 +306,18 @@
+@@ -270,18 +312,18 @@
        "since": "0.9.128",
        "upstream": "not-proposed"
      },
@@ -131,7 +158,7 @@ index 256f905..b302b60 100644
      "plugins/pstack/skills/statechart/scripts/passes/regions.ts": {
        "kind": "policy",
        "why": "Names the per-state key array `keyAt`, not `key`, because the plugin directory's scanner reads a `key` identifier beside a file read as a credential read (MCP_FORWARDS_CREDENTIAL_ENV).",
-@@ -329,6 +365,12 @@
+@@ -329,6 +371,12 @@
        "why": "Requires quoting the failure content, not the assertion line, as evidence that the new test fails for the intended reason.",
        "since": "0.9.21",
        "upstream": "not-proposed"
