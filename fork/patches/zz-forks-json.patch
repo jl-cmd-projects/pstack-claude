@@ -1,5 +1,5 @@
 diff --git a/tools/forks.json b/tools/forks.json
-index 256f905..63bdaaf 100644
+index 256f905..b302b60 100644
 --- a/tools/forks.json
 +++ b/tools/forks.json
 @@ -12,9 +12,15 @@
@@ -63,6 +63,24 @@ index 256f905..63bdaaf 100644
      "plugins/pstack/skills/no-comments/SKILL.md": {
        "kind": "policy",
        "why": "Treats a HOLD that names its dependency, platform, vendor, or protocol rule and where to check it as settled for the run, restores as a HOLD any kill of such a comment without a refuting page or file, and limits a second rejected report's failure to that report's findings so the accepted work still lands. Sets comment-sicko's model from the no-comments reviewer line in pstack-models.md.",
+@@ -56,7 +92,7 @@
+     },
+     "plugins/pstack/skills/poteto-mode/playbooks/autopilot-stack.md": {
+       "kind": "policy",
+-      "why": "Records each verdict's head SHA, base SHA, base branch, and patch-id, cancels pending merges and leases each push against the captured remote head before any restack, re-verifies a verdict whose applicability to the new base is uncertain, and lists verdicts in place of the merge-ready list, because Autopilot-full already stops at merge-ready.",
++      "why": "Bases every PR on trunk, so a PR that builds on another waits for that PR to merge and then branches from the updated trunk, lands a shared helper first as its own PR, and stacks only when every direct path is proven unworkable and the stacked PR names each path tried. Before any such restack it records each verdict's head SHA, base SHA, base branch, and patch-id, cancels pending merges, and leases each push against the captured remote head, re-verifies a verdict whose applicability to the new base is uncertain, and lists verdicts and waiting PRs in place of the merge-ready list, because Autopilot-full already stops at merge-ready.",
+       "since": "0.9.34",
+       "upstream": "not-proposed"
+     },
+@@ -104,7 +140,7 @@
+     },
+     "plugins/pstack/skills/poteto-mode/playbooks/shipping.md": {
+       "kind": "policy",
+-      "why": "Lands one PR at a time under the user's landing authority, cancelling pending merges before any chain change, merging only under a service-enforced head condition, arming auto-merge or a queue only behind repository rules that enforce the verdict, and confirming each landing in the destination's history before advancing, with verifiers that drive the real surface through the driver skill in their own worktrees, a matching patch-id that keeps a review only after its applicability to the new base is checked, and the watcher owning blocker classification, with a branch behind its base routed to the topology owner. Stops at merge-ready when GitHub refuses GraphQL, as in a Claude Code cloud session, and points at the REST reads in `cloud-session-pr-reads.md`.",
++      "why": "Lands each verified PR straight onto trunk, one at a time, under the user's landing authority, watching each PR on its own and moving chain capture, bottom-up landing, retarget and replay, and the queued-stack watcher to a last-resort stack section, cancelling pending merges before any branch or base change, merging only under a service-enforced head condition, arming auto-merge or a queue only behind repository rules that enforce the verdict, and confirming each landing in the destination's history before advancing, with verifiers that run the change as a user would through the driver skill in their own worktrees, a matching patch-id that keeps a review only after its applicability to the new base is checked, and the watcher owning blocker classification, with a branch behind its base routed to the topology owner. Stops at merge-ready when GitHub refuses GraphQL, as in a Claude Code cloud session, and points at the REST reads in `cloud-session-pr-reads.md`.",
+       "since": "0.9.34",
+       "upstream": "not-proposed"
+     },
 @@ -206,13 +242,13 @@
      },
      "plugins/pstack/skills/recall/SKILL.md": {
