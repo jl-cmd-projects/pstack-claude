@@ -20,6 +20,7 @@ Each `fork/patches/*.patch` file is a `git diff` against upstream's tree. Each s
 | ----- | ------------ |
 | `maintain-verification-target-lookup.patch` | Makes maintain-verification-skill find its target page from a session the args name, look for that page on origin/main, open PR heads, then sibling worktrees, and report a duplicate or untracked driver before any feature-map edit. |
 | `poteto-mode-haiku-slim.patch` | Adds the poteto-mode Haiku subagents section and `references/haiku-slim.md`. A Haiku role runs headless on the slim profile with `--autocompact 100k`. |
+| `poteto-mode-ship-direct-to-main.patch` | Rewrites the Shipping and Autopilot-stack playbooks, the poteto-mode trigger and playbook-menu lines, and the follow-up lines in the Opening a PR, Feature, and Hillclimb playbooks so each PR is based on trunk and lands straight onto it. A PR that builds on another waits for that PR to merge, and each PR names a functional proof in its body. Chain capture, bottom-up landing, retarget and replay, and `watch-pr --queued-stack` move to a last-resort stack section. |
 | `reflect-close-all.patch` | Adds a close-all mode to `reflect/SKILL.md` that fixes and independently verifies every Accepted and Backlog row in the same run. |
 | `shorten-skill-descriptions.patch` | Shortens ten skill descriptions (`automate-me`, `blast-radius`, `correct`, `create-formal-verification-skill`, `create-verification-skill`, `how`, `maintain-formal-verification-skill`, `recall`, `show-me-your-work`, `why`) to 200 characters or less while keeping every trigger. |
 | `zz-forks-json.patch` | Declares all fork policy entries in `tools/forks.json`. |
@@ -30,6 +31,19 @@ To change a patched file, edit it in place, then rewrite its patch from the sync
 git fetch --depth=1 https://github.com/michael-denyer/pstack-claude.git "$(cat .github/upstream-commit)"
 git add --intent-to-add -- plugins/pstack/skills/poteto-mode/
 git diff --no-color --src-prefix=a/ --dst-prefix=b/ FETCH_HEAD -- plugins/pstack/skills/poteto-mode/ > fork/patches/poteto-mode-haiku-slim.patch
+```
+
+Two patches change `plugins/pstack/skills/poteto-mode/`, and the sync applies `poteto-mode-haiku-slim.patch` first. Before you rewrite `poteto-mode-haiku-slim.patch` with the commands above, take the later patch out of the working tree with `git apply -R fork/patches/poteto-mode-ship-direct-to-main.patch`, and put it back with `git apply fork/patches/poteto-mode-ship-direct-to-main.patch` after. To rewrite `poteto-mode-ship-direct-to-main.patch`, diff against the committed tree with that patch reversed. Each command runs only when the one before it passes, so a failed step leaves the patch file as it was. The last line removes the scratch files either way:
+
+```sh
+idx=$(mktemp -u)
+git show HEAD:fork/patches/poteto-mode-ship-direct-to-main.patch > "$idx.patch" &&
+  GIT_INDEX_FILE=$idx git read-tree HEAD &&
+  GIT_INDEX_FILE=$idx git apply -R --cached "$idx.patch" &&
+  base=$(GIT_INDEX_FILE=$idx git write-tree) &&
+  git diff --no-color --src-prefix=a/ --dst-prefix=b/ "$base" -- plugins/pstack/skills/poteto-mode/ > "$idx.new" &&
+  mv "$idx.new" fork/patches/poteto-mode-ship-direct-to-main.patch
+rm -f "$idx" "$idx.patch" "$idx.new"
 ```
 
 ## Evals
