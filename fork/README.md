@@ -18,6 +18,7 @@ Each `fork/patches/*.patch` file is a `git diff` against upstream's tree. Each s
 
 | Patch | What it does |
 | ----- | ------------ |
+| `babysit-review-rounds.patch` | Replaces the babysit skill's stop-after-three-rounds rule. After three review rounds that needed fixes, the agent fixes the third round's findings and calls the PR merge-ready once checks pass. One more review runs after that and never blocks the merge: its findings go into one GitHub issue. Security, uncategorized, and protected-path findings from rounds one to three are still fixed on the PR. |
 | `maintain-verification-target-lookup.patch` | Makes maintain-verification-skill find its target page from a session the args name, look for that page on origin/main, open PR heads, then sibling worktrees, and report a duplicate or untracked driver before any feature-map edit. |
 | `poteto-mode-haiku-slim.patch` | Adds the poteto-mode Haiku subagents section and `references/haiku-slim.md`. A Haiku role runs headless on the slim profile with `--autocompact 100k`. |
 | `poteto-mode-ship-direct-to-main.patch` | Rewrites the Shipping and Autopilot-stack playbooks, the poteto-mode trigger and playbook-menu lines, and the follow-up lines in the Opening a PR, Feature, and Hillclimb playbooks so each PR is based on trunk and lands straight onto it. A PR that builds on another waits for that PR to merge, and each PR names a functional proof in its body. Chain capture, bottom-up landing, retarget and replay, and `watch-pr --queued-stack` move to a last-resort stack section. |
