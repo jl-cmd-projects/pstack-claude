@@ -41,7 +41,7 @@ The nightly sync needs GitHub Actions. Run the same sync by hand when Actions is
 .github/upstream-sync/local-sync.sh merge
 ```
 
-It merges the newest upstream `main` three ways into a clean checkout, `.github` included, and lists the files that conflict. Settle those files, run `local-sync.sh patch` for each patch that carries one, `git add` the result, then check it:
+It merges the newest upstream `main` three ways into a clean checkout, `.github` included, lists any conflicts, and runs `sync-cursor-upstream.sh` when the merge is clean (including when upstream `main` has not moved). Settle any conflicts, run `local-sync.sh patch` for each patch that carries one, `git add` the result, then check it:
 
 ```sh
 .github/upstream-sync/local-sync.sh check
@@ -92,4 +92,5 @@ The `Fork extensions` CI job fails while the committed file differs from this bu
 ```sh
 python3 -m unittest discover -v -s fork/tests
 .github/upstream-sync/build-tree.test.sh
+.github/upstream-sync/local-sync.test.sh
 ```

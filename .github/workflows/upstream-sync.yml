@@ -54,6 +54,8 @@ jobs:
           bun-version: "1.4.4"
       - name: Test the tree builder
         run: .github/upstream-sync/build-tree.test.sh
+      - name: Test the local sync helper
+        run: .github/upstream-sync/local-sync.test.sh
       - name: Test the fork's hooks
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s fork/tests
       - name: Build the synced tree from michael-denyer and cursor/plugins

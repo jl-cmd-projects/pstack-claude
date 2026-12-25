@@ -4,11 +4,11 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 usage: local-sync.sh merge [<upstream-url>]
-         three-way merge the newest upstream main into a clean checkout and list the conflicts
+         three-way merge the newest upstream main into a clean checkout, then sync cursor/plugins
        local-sync.sh patch <fork/patches/name.patch>
          rewrite one fork patch from the working tree
        local-sync.sh check
-         fail when the index differs from upstream plus the fork's own files and patches
+         fail when the index differs from upstream plus the fork's own files, patches, and cursor pin
 EOF
   exit 2
 }
@@ -17,6 +17,7 @@ cd "$(git rev-parse --show-toplevel)"
 marker=.github/upstream-commit
 upstream_url=https://github.com/michael-denyer/pstack-claude.git
 build_tree=.github/upstream-sync/build-tree.sh
+sync_cursor=.github/upstream-sync/sync-cursor-upstream.sh
 FORK_OWNED_PATHS=$(sed -n 's/^  FORK_OWNED_PATHS: //p' .github/workflows/upstream-sync.yml)
 export FORK_OWNED_PATHS
 
@@ -36,22 +37,24 @@ merge() {
   new_commit=$(git rev-parse FETCH_HEAD)
   if [ "$new_commit" = "$upstream_commit" ]; then
     echo "already at ${upstream_commit:0:7}"
-    return
+  else
+    status=0
+    merged=$(git merge-tree --write-tree --name-only --no-messages --merge-base="$upstream_commit" HEAD "$new_commit") || status=$?
+    if [ "$status" -gt 1 ]; then
+      exit "$status"
+    fi
+    git read-tree --reset -u "$(head -n 1 <<< "$merged")"
+    echo "$new_commit" > "$marker"
+    git add -- "$marker"
+    echo "merged ${upstream_commit:0:7}..${new_commit:0:7}"
+    if [ "$status" -eq 1 ]; then
+      echo "settle these files, rewrite their patches, then run check:"
+      tail -n +2 <<< "$merged" | sed '/^$/d; s/^/  /'
+      exit 1
+    fi
   fi
-  status=0
-  merged=$(git merge-tree --write-tree --name-only --no-messages --merge-base="$upstream_commit" HEAD "$new_commit") || status=$?
-  if [ "$status" -gt 1 ]; then
-    exit "$status"
-  fi
-  git read-tree --reset -u "$(head -n 1 <<< "$merged")"
-  echo "$new_commit" > "$marker"
-  git add -- "$marker"
-  echo "merged ${upstream_commit:0:7}..${new_commit:0:7}"
-  if [ "$status" -eq 1 ]; then
-    echo "settle these files, rewrite their patches, then run check:"
-    tail -n +2 <<< "$merged" | sed '/^$/d; s/^/  /'
-    exit 1
-  fi
+  bash "$sync_cursor"
+  git add -A
 }
 
 patch() {
@@ -79,17 +82,42 @@ patch() {
   mv "$scratch/new.patch" "$target"
 }
 
+rebuild_with_cursor_pin() {
+  local base_tree=$1 cursor_sha=$2 repo_root git_dir scratch
+  repo_root=$(pwd)
+  git_dir=$(git rev-parse --absolute-git-dir)
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+  mkdir -p "$scratch/work"
+  GIT_DIR="$git_dir" GIT_INDEX_FILE="$scratch/index" git read-tree "$base_tree"
+  (
+    cd "$scratch/work"
+    GIT_DIR="$git_dir" GIT_WORK_TREE=. GIT_INDEX_FILE="$scratch/index" git checkout-index -a -f
+    if [ -d "$repo_root/node_modules" ] && [ ! -e node_modules ]; then
+      ln -s "$repo_root/node_modules" node_modules
+    fi
+    if [ -d "$repo_root/plugins/node_modules" ] && [ ! -e plugins/node_modules ]; then
+      ln -s "$repo_root/plugins/node_modules" plugins/node_modules
+    fi
+    bash "$sync_cursor" --pin "$cursor_sha" >&2
+    if [ -L node_modules ]; then rm node_modules; fi
+    if [ -L plugins/node_modules ]; then rm plugins/node_modules; fi
+    GIT_DIR="$git_dir" GIT_WORK_TREE=. GIT_INDEX_FILE="$scratch/index" git add -A
+    GIT_DIR="$git_dir" GIT_INDEX_FILE="$scratch/index" git write-tree
+  )
+}
+
 check() {
   fetch_marker_commit
   index_tree=$(git write-tree)
   index_commit=$(git -c user.name=local-sync -c user.email=local-sync@invalid commit-tree "$index_tree" -m "index")
-  rebuilt_tree=$("$build_tree" "$upstream_commit" "$index_commit")
-  compared=()
-  if ! git diff --quiet "$rebuilt_tree" "$index_tree" -- tools/upstream.json; then
-    echo "the last sync took cursor/plugins commits newer than upstream's pin, so only the merged hooks are compared"
-    compared=(-- plugins/pstack/hooks/hooks.json)
+  rebuilt_tree=$(bash "$build_tree" "$upstream_commit" "$index_commit")
+  rebuilt_cursor_sha=$(git cat-file blob "$rebuilt_tree:tools/upstream.json" 2> /dev/null | jq -r '.components.pstack.sha // empty')
+  index_cursor_sha=$(git cat-file blob "$index_tree:tools/upstream.json" 2> /dev/null | jq -r '.components.pstack.sha // empty')
+  if [ -n "$index_cursor_sha" ] && [ "$index_cursor_sha" != "$rebuilt_cursor_sha" ]; then
+    rebuilt_tree=$(rebuild_with_cursor_pin "$rebuilt_tree" "$index_cursor_sha")
   fi
-  if ! git diff --exit-code --stat "$rebuilt_tree" "$index_tree" "${compared[@]}"; then
+  if ! git diff --exit-code --stat "$rebuilt_tree" "$index_tree"; then
     echo "these files differ from upstream ${upstream_commit:0:7} plus fork/, so the next sync would undo them" >&2
     exit 1
   fi

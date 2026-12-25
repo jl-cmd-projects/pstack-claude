@@ -831,8 +831,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.4.4"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
       - name: Test the tree builder
         run: .github/upstream-sync/build-tree.test.sh
+      - name: Test the local sync helper
+        run: .github/upstream-sync/local-sync.test.sh
       - name: Test the fork's hooks
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s fork/tests
       - name: Check the committed tree rebuilds from upstream and fork/

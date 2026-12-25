@@ -27,18 +27,20 @@ marker_blob=$(git hash-object -w --stdin <<< "$upstream_commit")
 git update-index --add --cacheinfo "100644,$marker_blob,$marker"
 if git ls-files --error-unmatch -- "$fork_hooks" > /dev/null 2>&1; then
   merged_hooks_blob=$(
-    jq -s '.[1].hooks as $fork | .[0] | .hooks |= reduce ($fork | to_entries[]) as $event (.; .[$event.key] += $event.value)' \
-      <(git cat-file blob "$upstream_commit:$plugin_hooks") <(git cat-file blob ":$fork_hooks") |
+    { git cat-file blob "$upstream_commit:$plugin_hooks"; printf '\n'; git cat-file blob ":$fork_hooks"; } |
+      jq -s '.[1].hooks as $fork | .[0] | .hooks |= reduce ($fork | to_entries[]) as $event (.; .[$event.key] += $event.value)' |
+      tr -d '\r' |
       git hash-object -w --stdin
   )
   git update-index --add --cacheinfo "100644,$merged_hooks_blob,$plugin_hooks"
 fi
 if git ls-files --error-unmatch -- "$fork_registry" > /dev/null 2>&1; then
   merged_registry_blob=$(
-    jq -s '.[1] as $fork | .[0] | reduce ($fork | to_entries[]) as $component (.;
-      reduce ($component.value | to_entries[]) as $entry (.;
-        .[$component.key][$entry.key] |= if . == null then $entry.value else .why += " " + $entry.value.why end))' \
-      <(git cat-file blob "$upstream_commit:$plugin_registry") <(git cat-file blob ":$fork_registry") |
+    { git cat-file blob "$upstream_commit:$plugin_registry"; printf '\n'; git cat-file blob ":$fork_registry"; } |
+      jq -s '.[1] as $fork | .[0] | reduce ($fork | to_entries[]) as $component (.;
+        reduce ($component.value | to_entries[]) as $entry (.;
+          .[$component.key][$entry.key] |= if . == null then $entry.value else .why += " " + $entry.value.why end))' |
+      tr -d '\r' |
       git hash-object -w --stdin
   )
   git update-index --add --cacheinfo "100644,$merged_registry_blob,$plugin_registry"
