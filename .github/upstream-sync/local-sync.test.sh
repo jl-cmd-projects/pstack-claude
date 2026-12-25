@@ -58,6 +58,9 @@ fi
 printf '{"components":{"pstack":{"sha":"%s"}}}\n' "$target" > tools/upstream.json
 printf 'cursor-%s\n' "$target" > plugins/pstack/skill.md
 echo "synced cursor/plugins pstack: ${pinned} -> ${target}"
+if [ -n "${TEST_SYNC_CURSOR_EXIT_CODE:-}" ]; then
+  exit "$TEST_SYNC_CURSOR_EXIT_CODE"
+fi
 EOF
 chmod +x "$fork_repo/.github/upstream-sync/build-tree.sh" \
   "$fork_repo/.github/upstream-sync/local-sync.sh" \
@@ -84,6 +87,14 @@ elif grep -q "unbound variable" <<< "$check_err"; then
   failures=$((failures + 1))
 elif [ -n "$(ls -A "$check_tmp")" ]; then
   echo "FAIL check leaked temporary directory in TMPDIR: $(ls -A "$check_tmp")"
+  failures=$((failures + 1))
+fi
+
+if TMPDIR="$check_tmp" TEST_SYNC_CURSOR_EXIT_CODE=1 bash .github/upstream-sync/local-sync.sh check > /dev/null 2>&1; then
+  echo "FAIL check succeeded when sync-cursor-upstream.sh exited non-zero"
+  failures=$((failures + 1))
+elif [ -n "$(ls -A "$check_tmp")" ]; then
+  echo "FAIL failed check leaked temporary directory in TMPDIR: $(ls -A "$check_tmp")"
   failures=$((failures + 1))
 fi
 

@@ -84,6 +84,7 @@ patch() {
 
 rebuild_with_cursor_pin() {
   local base_tree=$1 cursor_sha=$2 repo_root git_dir scratch
+  set -euo pipefail
   repo_root=$(pwd)
   git_dir=$(git rev-parse --absolute-git-dir)
   scratch=$(mktemp -d)
