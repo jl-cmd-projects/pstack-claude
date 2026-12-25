@@ -1,5 +1,5 @@
 diff --git a/plugins/pstack/skills/automate-me/SKILL.md b/plugins/pstack/skills/automate-me/SKILL.md
-index 6f97d4d..61c5fae 100644
+index f1e4e73..78cb17d 100644
 --- a/plugins/pstack/skills/automate-me/SKILL.md
 +++ b/plugins/pstack/skills/automate-me/SKILL.md
 @@ -1,6 +1,6 @@
@@ -35,7 +35,7 @@ index 815d4f1..f284351 100644
  
  # Correct
 diff --git a/plugins/pstack/skills/create-formal-verification-skill/SKILL.md b/plugins/pstack/skills/create-formal-verification-skill/SKILL.md
-index 42afcd1..e0c9d42 100644
+index 3ae2b1d..f47ebf0 100644
 --- a/plugins/pstack/skills/create-formal-verification-skill/SKILL.md
 +++ b/plugins/pstack/skills/create-formal-verification-skill/SKILL.md
 @@ -1,6 +1,6 @@
@@ -47,7 +47,7 @@ index 42afcd1..e0c9d42 100644
  
  # Create a formal verification skill
 diff --git a/plugins/pstack/skills/create-verification-skill/SKILL.md b/plugins/pstack/skills/create-verification-skill/SKILL.md
-index 1d1004a..c2cf3be 100644
+index efa0302..02a9418 100644
 --- a/plugins/pstack/skills/create-verification-skill/SKILL.md
 +++ b/plugins/pstack/skills/create-verification-skill/SKILL.md
 @@ -1,6 +1,6 @@
@@ -59,7 +59,7 @@ index 1d1004a..c2cf3be 100644
  
  # Create a verification skill
 diff --git a/plugins/pstack/skills/how/SKILL.md b/plugins/pstack/skills/how/SKILL.md
-index 5a5a90d..ea3a944 100644
+index f2df146..9f2f077 100644
 --- a/plugins/pstack/skills/how/SKILL.md
 +++ b/plugins/pstack/skills/how/SKILL.md
 @@ -1,6 +1,6 @@
@@ -71,7 +71,7 @@ index 5a5a90d..ea3a944 100644
  
  # How
 diff --git a/plugins/pstack/skills/maintain-formal-verification-skill/SKILL.md b/plugins/pstack/skills/maintain-formal-verification-skill/SKILL.md
-index d8a6261..471ba9d 100644
+index 0073878..701b546 100644
 --- a/plugins/pstack/skills/maintain-formal-verification-skill/SKILL.md
 +++ b/plugins/pstack/skills/maintain-formal-verification-skill/SKILL.md
 @@ -1,6 +1,6 @@
@@ -83,7 +83,7 @@ index d8a6261..471ba9d 100644
  
  # Maintain a formal verification skill
 diff --git a/plugins/pstack/skills/recall/SKILL.md b/plugins/pstack/skills/recall/SKILL.md
-index b22eddb..9feab10 100644
+index fc61780..ea862f5 100644
 --- a/plugins/pstack/skills/recall/SKILL.md
 +++ b/plugins/pstack/skills/recall/SKILL.md
 @@ -1,6 +1,6 @@
@@ -95,7 +95,7 @@ index b22eddb..9feab10 100644
  
  # Recall
 diff --git a/plugins/pstack/skills/show-me-your-work/SKILL.md b/plugins/pstack/skills/show-me-your-work/SKILL.md
-index f45225c..c2a8da0 100644
+index 8b56e83..b4e6e74 100644
 --- a/plugins/pstack/skills/show-me-your-work/SKILL.md
 +++ b/plugins/pstack/skills/show-me-your-work/SKILL.md
 @@ -1,6 +1,6 @@
@@ -107,7 +107,7 @@ index f45225c..c2a8da0 100644
  
  # Show me your work
 diff --git a/plugins/pstack/skills/why/SKILL.md b/plugins/pstack/skills/why/SKILL.md
-index 9bddc2d..dcdfb17 100644
+index 23a56ac..e554375 100644
 --- a/plugins/pstack/skills/why/SKILL.md
 +++ b/plugins/pstack/skills/why/SKILL.md
 @@ -1,6 +1,6 @@

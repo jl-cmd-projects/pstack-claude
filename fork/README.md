@@ -23,28 +23,33 @@ Each `fork/patches/*.patch` file is a `git diff` against upstream's tree. Each s
 | `poteto-mode-ship-direct-to-main.patch` | Rewrites the Shipping and Autopilot-stack playbooks, the poteto-mode trigger and playbook-menu lines, and the follow-up lines in the Opening a PR, Feature, and Hillclimb playbooks so each PR is based on trunk and lands straight onto it. A PR that builds on another waits for that PR to merge, and each PR names a functional proof in its body. Chain capture, bottom-up landing, retarget and replay, and `watch-pr --queued-stack` move to a last-resort stack section. |
 | `reflect-close-all.patch` | Adds a close-all mode to `reflect/SKILL.md` that fixes and independently verifies every Accepted and Backlog row in the same run. |
 | `shorten-skill-descriptions.patch` | Shortens ten skill descriptions (`automate-me`, `blast-radius`, `correct`, `create-formal-verification-skill`, `create-verification-skill`, `how`, `maintain-formal-verification-skill`, `recall`, `show-me-your-work`, `why`) to 200 characters or less while keeping every trigger. |
-| `zz-forks-json.patch` | Declares all fork policy entries in `tools/forks.json`. |
+| `tests-allow-fork-hook.patch` | Makes one `tests/runtime-obligations.test.mjs` case match the session-start hook only, because the fork's `/bro` hook adds a second command to the file it reads. |
 
-To change a patched file, edit it in place, then rewrite its patch from the synced upstream commit:
+`fork/forks.json` declares the fork's policy entries. Each sync merges it into upstream's `tools/forks.json`: it adds an entry upstream lacks, and appends the `why` to one upstream has.
 
-```sh
-git fetch --depth=1 https://github.com/michael-denyer/pstack-claude.git "$(cat .github/upstream-commit)"
-git add --intent-to-add -- plugins/pstack/skills/poteto-mode/
-git diff --no-color --src-prefix=a/ --dst-prefix=b/ FETCH_HEAD -- plugins/pstack/skills/poteto-mode/ > fork/patches/poteto-mode-haiku-slim.patch
-```
-
-Two patches change `plugins/pstack/skills/poteto-mode/`, and the sync applies `poteto-mode-haiku-slim.patch` first. Before you rewrite `poteto-mode-haiku-slim.patch` with the commands above, take the later patch out of the working tree with `git apply -R fork/patches/poteto-mode-ship-direct-to-main.patch`, and put it back with `git apply fork/patches/poteto-mode-ship-direct-to-main.patch` after. To rewrite `poteto-mode-ship-direct-to-main.patch`, diff against the committed tree with that patch reversed. Each command runs only when the one before it passes, so a failed step leaves the patch file as it was. The last line removes the scratch files either way:
+To change a patched file, edit it in place, then rewrite the one patch that carries the edit from the working tree:
 
 ```sh
-idx=$(mktemp -u)
-git show HEAD:fork/patches/poteto-mode-ship-direct-to-main.patch > "$idx.patch" &&
-  GIT_INDEX_FILE=$idx git read-tree HEAD &&
-  GIT_INDEX_FILE=$idx git apply -R --cached "$idx.patch" &&
-  base=$(GIT_INDEX_FILE=$idx git write-tree) &&
-  git diff --no-color --src-prefix=a/ --dst-prefix=b/ "$base" -- plugins/pstack/skills/poteto-mode/ > "$idx.new" &&
-  mv "$idx.new" fork/patches/poteto-mode-ship-direct-to-main.patch
-rm -f "$idx" "$idx.patch" "$idx.new"
+.github/upstream-sync/local-sync.sh patch fork/patches/poteto-mode-haiku-slim.patch
 ```
+
+## Sync from a checkout
+
+The nightly sync needs GitHub Actions. Run the same sync by hand when Actions is off, or when a patch no longer applies:
+
+```sh
+.github/upstream-sync/local-sync.sh merge
+```
+
+It merges the newest upstream `main` three ways into a clean checkout, `.github` included, and lists the files that conflict. Settle those files, run `local-sync.sh patch` for each patch that carries one, `git add` the result, then check it:
+
+```sh
+.github/upstream-sync/local-sync.sh check
+bun tools/generate.mjs --check
+bun test tests/
+```
+
+`check` fails when the committed tree differs from upstream plus `fork/`, because the next sync would undo that difference. CI runs it too.
 
 ## Evals
 

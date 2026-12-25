@@ -1,6 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
@@ -8,13 +7,15 @@ import { Value } from "typebox/value";
 
 import { noticeOf, OUTPUT_CAP_BYTES, statusText, truncateUtf8 } from "./agent-text.ts";
 import type { AgentParams } from "./agent-tools.ts";
-import { type Activity, type AgentChild, alive, type ChildExit, PiChild, terminateGroup } from "./child.ts";
-import { HcChild } from "./hc-child.ts";
+import type { Activity, AgentChild, ChildExit } from "./agent-child.ts";
+import { inspect } from "./child.ts";
+import { hostNamed, HOSTS, launchOn } from "./hosts.ts";
+import { T3_ENV_REMOVED } from "./t3-child.ts";
 import { loadAgentTypes } from "./agent-files.ts";
-import { checkEffort, DEPTH_FLAG, GENERAL_PURPOSE, InvalidValueError, PSTACK_STATE_DIR, readSheet, resolveModel, type Settings } from "./config.ts";
+import { AGENTS_ENTRY, checkEffort, DEPTH_FLAG, GENERAL_PURPOSE, InvalidValueError, PSTACK_STATE_DIR, readSheet, resolveModel, type Settings } from "./config.ts";
+import { sessionFile } from "./transcript.ts";
 import { ensureWorktree, planWorktree, settleWorktree, type Worktree, worktreeSchema } from "./worktree.ts";
 
-const ENTRY_TYPE = "pstack-agents";
 const STATUS_KEY = "pstack-agents";
 // Claude Code lets agents nest three layers below the main session and withholds
 // the Agent tool at the third.
@@ -25,6 +26,9 @@ const PARENT_SESSION_ENV = "PI_SUBAGENT_PARENT_SESSION";
 
 const endedStatus = Type.Union([Type.Literal("completed"), Type.Literal("failed"), Type.Literal("stopped")]);
 type EndedStatus = Static<typeof endedStatus>;
+// Absent on a record an earlier version wrote; such an agent runs as an RPC child.
+const hostSchema = Type.Union([Type.Literal("rpc"), Type.Literal("hc"), Type.Literal("t3"), Type.Literal("orca"), Type.Literal("rex")]);
+export type HostName = Static<typeof hostSchema>;
 
 // Fixed when the agent starts and reused by every launch of it, so a resume
 // runs the same session, model, thinking, system prompt, and worktree.
@@ -42,6 +46,10 @@ const identitySchema = Type.Object({
   systemPromptFile: Type.Optional(Type.String()),
   cwd: Type.String(),
   worktree: Type.Optional(worktreeSchema),
+  host: Type.Optional(hostSchema),
+  t3ThreadId: Type.Optional(Type.String()),
+  // Set when the host makes the agent's checkout; empty until the host reports it.
+  hostWorktree: Type.Optional(Type.Object({ id: Type.Optional(Type.String()), path: Type.Optional(Type.String()), branch: Type.Optional(Type.String()) })),
   startedAt: Type.String(),
 });
 const runningSchema = Type.Object({
@@ -54,7 +62,10 @@ const runningSchema = Type.Object({
   pidStart: Type.Optional(Type.String()),
   // The pi process that launched it. Only that process may reap it.
   parentPid: Type.Number(),
-  host: Type.Optional(Type.Literal("hc")),
+  parentStart: Type.Optional(Type.String()),
+  host: Type.Optional(hostSchema),
+  t3TaskId: Type.Optional(Type.String()),
+  t3RequestId: Type.Optional(Type.String()),
 });
 const endedSchema = Type.Object({
   agent: identitySchema,
@@ -69,8 +80,8 @@ const endedSchema = Type.Object({
 // Persisted as a session entry, last write per agent id wins.
 const recordSchema = Type.Union([runningSchema, endedSchema]);
 
-type AgentIdentity = Static<typeof identitySchema>;
-type RunningRecord = Static<typeof runningSchema>;
+export type AgentIdentity = Static<typeof identitySchema>;
+export type RunningRecord = Static<typeof runningSchema>;
 export type EndedRecord = Static<typeof endedSchema>;
 export type AgentRecord = Static<typeof recordSchema>;
 
@@ -86,9 +97,11 @@ interface Run {
 // A remote agent runs under the live pi process that restore left it to.
 type LocalAgent = { kind: "local"; record: RunningRecord; run: Run };
 // Unverified restores retry identity checks; interrupted ones await termination.
+// A reap that finds the run gone leaves the record to the next look, which can
+// persist it: by the time the reap ends, the session may have been replaced.
 type AgentState = LocalAgent
   | { kind: "remote"; record: RunningRecord }
-  | { kind: "unverified"; record: RunningRecord }
+  | { kind: "unverified"; record: RunningRecord; gone?: boolean }
   | { kind: "interrupted"; record: RunningRecord }
   | { kind: "ended"; record: EndedRecord };
 
@@ -98,6 +111,7 @@ type AgentState = LocalAgent
 // there on every first run of a --session-id).
 function outcomeOf(exit: ChildExit, stopped: boolean): { status: EndedStatus; finalText: string } {
   if (stopped) return { status: "stopped", finalText: exit.finalText || "(stopped before it replied)" };
+  if (exit.interruption) return { status: "stopped", finalText: [exit.finalText, exit.interruption].filter(Boolean).join("\n\n") };
   if (exit.settled && exit.finalText && !exit.errorMessage) return { status: "completed", finalText: exit.finalText };
   const diagnostics = exit.errorMessage || exit.stderr.trim();
   const finalText = exit.finalText && diagnostics ? `${exit.finalText}\n\n${diagnostics}` : exit.finalText || diagnostics || "(no output)";
@@ -114,17 +128,6 @@ function saveOutput(identity: AgentIdentity, text: string): Pick<EndedRecord, "f
     return { finalText: capped, outputFile };
   } catch (e) {
     return { finalText: `${capped}\n\n(full output not saved: ${(e as Error).message})` };
-  }
-}
-
-// Pi names the file <timestamp>_<session id>.jsonl, reopens it on a resume,
-// and writes it only once the first message is in.
-export function sessionFile({ sessionDir, sessionId }: AgentIdentity): string | undefined {
-  try {
-    const name = readdirSync(sessionDir).find((n) => n.endsWith(`_${sessionId}.jsonl`));
-    return name && join(sessionDir, name);
-  } catch {
-    return undefined;
   }
 }
 
@@ -151,52 +154,8 @@ function childArgs(identity: AgentIdentity, depth: number): string[] {
   return args;
 }
 
-// What the system records about a live process, or undefined when it cannot
-// say. Neither value is the process's to change, unlike its arguments: pi sets
-// its title, and ps then shows that in their place. Linux keeps both in /proc,
-// the start as clock ticks since boot. ps works its start time out from the
-// wall clock there, so a clock change moves it, and ps is asked only where
-// /proc is missing, with the locale and time zone pinned so the text is the
-// same on every read.
-function inspect(pid: number): { parentPid: number; start: string } | undefined {
-  let stat = "";
-  try {
-    stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-  } catch {}
-  // State, parent pid, and 17 more fields up to the start time. They follow
-  // the command name, which is in parentheses and may hold any character.
-  const proc = /^ \S (\d+)(?: \S+){17} (\d+) /.exec(stat.slice(stat.lastIndexOf(")") + 1));
-  if (proc) return { parentPid: Number(proc[1]), start: proc[2] };
-  const ps = spawnSync("ps", ["-o", "ppid=", "-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" } });
-  const m = ps.status === 0 ? /^\s*(\d+)\s+(\S.*\S)\s*$/.exec(ps.stdout) : null;
-  return m ? { parentPid: Number(m[1]), start: m[2] } : undefined;
-}
-
-// What became of the process a running record names:
-// - kept: it is still a child of the live pi process that launched it;
-// - orphan: it is the process the record was written for, its launcher gone;
-// - unknown: a process is there, and nothing says whether it is the agent's;
-// - gone: no process is there, or another one is.
-type Fate = "kept" | "orphan" | "unknown" | "gone";
-
-function fateOf(record: RunningRecord): Fate {
-  const { pid, pidStart, parentPid } = record;
-  if (pid === undefined || !alive(pid)) return "gone";
-  const info = inspect(pid);
-  if (info && pidStart !== undefined && info.start !== pidStart) return "gone";
-  // With no word from the system, two live pids keep the record: calling a
-  // live agent stopped would let a message start a second process on its session.
-  // An hc terminal's program is a child of herdr-core, not of the pi that launched it.
-  const launcherHasIt = info && record.host !== "hc" ? info.parentPid === parentPid : alive(parentPid);
-  if (parentPid !== process.pid && launcherHasIt) return "kept";
-  return info && info.start === pidStart ? "orphan" : "unknown";
-}
-
-// Stops an orphan, by its group so the bash command it has running goes too.
-// No other fate is signalled: a pid that may have been reused is not ours to hit.
-function reapOrphan(record: RunningRecord, killGraceMs: number): Promise<void> {
-  return record.pid === undefined ? Promise.resolve() : terminateGroup(record.pid, () => fateOf(record) === "orphan", killGraceMs);
-}
+// The host this run is on. Outside its own host an agent runs on rpc, so this can differ from record.agent.host.
+const policyOf = (record: RunningRecord) => hostNamed(record.host).policy;
 
 const now = () => new Date().toISOString();
 
@@ -227,13 +186,14 @@ export class AgentRunner {
     private readonly settings: Settings,
   ) {}
 
-  start(params: AgentParams, ctx: ExtensionContext): RunningRecord {
+  async start(params: AgentParams, ctx: ExtensionContext): Promise<RunningRecord> {
     const type = params.subagent_type || GENERAL_PURPOSE;
     const types = loadAgentTypes(this.settings);
     const def = types.get(type);
     if (!def) throw new Error(`Unknown subagent_type "${type}". Valid types: ${[...types.keys()].join(", ")}.`);
     const parentModel = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
-    const model = fromAgentFile(def.file, params.model, () => resolveModel(params.model ?? def.model, this.settings, readSheet(this.settings.agentDir, ctx.cwd), parentModel, ctx.modelRegistry));
+    const sheet = readSheet(this.settings.agentDir, ctx.cwd);
+    const model = fromAgentFile(def.file, params.model, () => resolveModel(params.model ?? def.model, this.settings, sheet, parentModel, ctx.modelRegistry));
     // Claude Code subagents without an effort run at their definition's effort, else the session's.
     const effort = params.effort ?? def.effort;
     const thinking = effort === undefined ? this.pi.getThinkingLevel() : fromAgentFile(def.file, params.effort, () => checkEffort(effort, this.settings));
@@ -243,7 +203,19 @@ export class AgentRunner {
     const sessionDir = join(state, "agents");
     mkdirSync(sessionDir, { recursive: true });
     const systemPromptFile = def.body ? join(state, "prompts", `${id}.md`) : undefined;
-    const worktree = params.isolation === "worktree" ? planWorktree(ctx.cwd, id) : undefined;
+    let host = hostNamed("rpc");
+    for (const candidate of Object.values(HOSTS)) {
+      if (!sheet?.agentHosts.has(candidate.name)) continue;
+      const available = candidate.available(ctx.cwd, this.settings);
+      // Awaited only when the host has to ask, so any other agent is registered before the next call of its batch runs.
+      if (typeof available === "boolean" ? available : await available) {
+        host = candidate;
+        break;
+      }
+    }
+    const isolated = params.isolation === "worktree";
+    const hostIsolates = isolated && host.ownCheckout !== undefined;
+    const worktree = isolated && !hostIsolates ? planWorktree(ctx.cwd, id) : undefined;
     const identity: AgentIdentity = {
       id,
       description: params.description,
@@ -256,6 +228,8 @@ export class AgentRunner {
       systemPromptFile,
       cwd: worktree?.path ?? ctx.cwd,
       worktree,
+      host: host.name,
+      hostWorktree: hostIsolates ? {} : undefined,
       startedAt: now(),
     };
     this.attachSession(ctx);
@@ -264,22 +238,27 @@ export class AgentRunner {
 
   private launch(identity: AgentIdentity, prompt: string, background: boolean): RunningRecord {
     if (this.closed) throw new Error("This session is shutting down; no agent can start.");
+    if (hostNamed(identity.host).typesPrompt && !prompt.trim()) throw new Error("The prompt is empty once trimmed, so the agent would have no task; send the task as text.");
+    let created: Worktree | undefined;
+    let spawned: ReturnType<AgentRunner["spawnChild"]>;
     try {
-      // First, so a failure here leaves no worktree or branch behind.
       this.ensureSystemPrompt(identity);
-      if (identity.worktree) ensureWorktree(identity.worktree);
+      if (identity.worktree && ensureWorktree(identity.worktree)) created = identity.worktree;
+      spawned = this.spawnChild(identity, prompt);
     } catch (e) {
+      const cleanup = created && settle(created);
       // A resume that cannot launch leaves the agent's record as its last run ended.
       if (!this.agents.has(identity.id)) {
-        const failed: EndedRecord = { agent: identity, status: "failed", exitCode: null, endedAt: now(), finalText: (e as Error).message };
+        const failed: EndedRecord = { agent: identity, status: "failed", exitCode: null, endedAt: now(), worktreeKept: cleanup?.kept, finalText: (e as Error).message + (cleanup?.note ?? "") };
         this.agents.set(identity.id, { kind: "ended", record: failed });
         this.persist(failed);
       }
       throw e;
     }
-    const child = this.spawnChild(identity, prompt);
+    const { child, host, t3RequestId } = spawned;
     const pidStart = child.pid === undefined ? undefined : inspect(child.pid)?.start;
-    const record: RunningRecord = { agent: identity, status: "running", pid: child.pid, pidStart, parentPid: process.pid };
+    // An RPC record leaves host unset, as earlier versions wrote it, so an older pstack can still restore it.
+    const record: RunningRecord = { agent: identity, status: "running", pid: child.pid, pidStart, parentPid: process.pid, parentStart: inspect(process.pid)?.start, host: host === "rpc" ? undefined : host, t3RequestId };
     const run: Run = { child, background, done: child.exited.then((exit) => this.finish(identity, run, exit)) };
     this.agents.set(identity.id, { kind: "local", record, run });
     this.persist(record);
@@ -287,27 +266,29 @@ export class AgentRunner {
     return record;
   }
 
-  private spawnChild(identity: AgentIdentity, prompt: string): AgentChild {
-    const { command, args } = this.settings.pi;
-    const base = [...args, "--extension", join(this.settings.pluginRoot, "pi", "index.ts"), "--skill", join(this.settings.pluginRoot, "skills")];
-    const flags = childArgs(identity, this.settings.depth);
-    const env = { [PARENT_SESSION_ENV]: this.ownSessionId };
-    // The session's sheet, as for the model: a worktree is a checkout of HEAD and lacks an uncommitted sheet.
-    if (readSheet(this.settings.agentDir, identity.worktree?.repo ?? identity.cwd)?.hcHost && process.env.HC_TERMINAL_ID) {
-      // An interactive pi asks whether to trust the project before it reports any status; the parent already decided.
-      return new HcChild(identity.id, command, [...base, ...flags, this.projectTrusted ? "--approve" : "--no-approve"], {
-        cwd: identity.cwd,
-        env: { ...env, PI_CODING_AGENT_DIR: this.settings.agentDir },
-        envFile: join(identity.sessionDir, `${identity.id}.env`),
-        graceMs: this.settings.killGraceMs,
-        transcript: () => sessionFile(identity),
-        onStart: (pid) => this.track(identity.id, { host: "hc", pid, pidStart: inspect(pid)?.start }),
-      }, prompt);
-    }
-    return new PiChild(command, [...base, "--mode", "rpc", ...flags], { cwd: identity.cwd, env, exitGraceMs: this.settings.exitGraceMs, onActivity: () => this.showStatus() }, prompt);
+  private spawnChild(identity: AgentIdentity, prompt: string): ReturnType<typeof launchOn> {
+    const { pluginRoot, pi, depth } = this.settings;
+    return launchOn(hostNamed(identity.host), {
+      identity,
+      prompt,
+      settings: this.settings,
+      base: [...pi.args, "--extension", join(pluginRoot, "pi", "index.ts"), "--skill", join(pluginRoot, "skills")],
+      flags: childArgs(identity, depth),
+      // T3 Code runs a task in its thread's folder, so an agent in a worktree must not hand its own agents to T3 Code.
+      env: { [PARENT_SESSION_ENV]: this.ownSessionId, ...(identity.worktree && T3_ENV_REMOVED) },
+      projectTrusted: this.projectTrusted,
+      transcript: () => sessionFile(identity),
+      onActivity: () => this.showStatus(),
+      onCheckout: (checkout) => {
+        identity.hostWorktree = { ...identity.hostWorktree, ...checkout };
+        identity.cwd = checkout.path;
+        this.track(identity.id, {});
+      },
+      track: (handle) => this.track(identity.id, handle),
+    });
   }
 
-  private track(id: string, handle: Pick<RunningRecord, "host" | "pid" | "pidStart">): void {
+  private track(id: string, handle: Pick<RunningRecord, "pid" | "pidStart"> | Pick<RunningRecord, "t3TaskId">): void {
     const state = this.agents.get(id);
     if (state?.kind !== "local") return;
     Object.assign(state.record, handle);
@@ -361,7 +342,8 @@ export class AgentRunner {
     // The model that called stop_agent already has the result, so a stop's
     // notice joins the context without starting another turn.
     if (run.background && run.ending !== "teardown") {
-      this.pi.sendMessage(noticeOf(record, sessionFile(identity)), status !== "stopped" ? { triggerTurn: true, deliverAs: "steer" } : { triggerTurn: false });
+      const triggerTurn = run.ending === undefined;
+      this.pi.sendMessage(noticeOf(record, sessionFile(identity), triggerTurn), triggerTurn ? { triggerTurn, deliverAs: "steer" } : { triggerTurn });
     }
     return record;
   }
@@ -400,14 +382,14 @@ export class AgentRunner {
   }
 
   // An agent this process can act on. One running under another pi process is
-  // not: only that process holds its stdin and can message or stop it.
+  // not: only that process holds its run and can message or stop it.
   private owned(to: string): Exclude<AgentState, { kind: "remote" | "unverified" | "interrupted" }> {
     const state = this.find(to);
     if (state.kind === "remote") {
       throw new Error(`Agent ${state.record.agent.id} is running under another pi process (pid ${state.record.parentPid}); only that process can message or stop it.`);
     }
     if (state.kind === "unverified" || state.kind === "interrupted") {
-      throw new Error(`Agent ${state.record.agent.id}'s previous process (pid ${state.record.pid}) has not exited; it cannot resume or be stopped here until its exit is confirmed.`);
+      throw new Error(`Agent ${state.record.agent.id}'s ${policyOf(state.record).notEnded(state.record)}; it cannot resume or be stopped here until its exit is confirmed.`);
     }
     return state;
   }
@@ -421,11 +403,11 @@ export class AgentRunner {
     // is read again after every wait and the launch follows the last read.
     for (let state = this.agents.get(id); state?.kind === "local"; state = this.agents.get(id)) {
       const { run } = state;
-      const { response, taken } = await run.child.steer(message);
-      if (taken) return { record: this.find(id).record, running: true };
-      if (response && !response.success) throw new Error(`Agent ${id} did not take the message: ${response.error}`);
+      const steer = await run.child.steer(message);
+      if (steer.kind === "taken") return { record: this.find(id).record, running: true };
+      if (steer.kind === "refused") throw new Error(`Message to agent ${id} failed: ${steer.error}`);
       await run.done;
-      if (run.ending) throw new Error(`Agent ${id} was stopped before it read the message; it was not delivered.`);
+      if (run.ending) throw new Error(`Agent ${id} was stopped, and may not have read the message.`);
     }
     return { record: this.launch(this.find(id).record.agent, message, true), running: false };
   }
@@ -459,13 +441,13 @@ export class AgentRunner {
   }
 
   private persist(record: AgentRecord): void {
-    this.pi.appendEntry(ENTRY_TYPE, record);
+    this.pi.appendEntry(AGENTS_ENTRY, record);
   }
 
   private refreshRestored(state: AgentState): AgentState {
     if (state.kind === "local" || state.kind === "ended") return state;
     const { record } = state;
-    const fate = fateOf(record);
+    const fate = state.kind === "unverified" && state.gone ? "gone" : policyOf(record).fate(record);
     if (fate === "kept" && state.kind === "remote") return state;
     if (fate !== "gone") {
       if (state.kind === "interrupted") return state;
@@ -475,9 +457,9 @@ export class AgentRunner {
       };
       this.agents.set(record.agent.id, restored);
       if (restored.kind === "interrupted") {
-        void reapOrphan(record, this.settings.killGraceMs).then(() => {
+        void policyOf(record).reap(record, this.settings.killGraceMs).then((next) => {
           if (this.agents.get(record.agent.id) === restored) {
-            this.agents.set(record.agent.id, { kind: "unverified", record });
+            this.agents.set(record.agent.id, { kind: "unverified", record, gone: next === "gone" });
           }
         });
       }
@@ -497,15 +479,18 @@ export class AgentRunner {
     return ended;
   }
 
-  // A restored process stays unavailable until its exit is confirmed. Only a
-  // process whose identity matches the record can be signalled.
+  // A restored run stays unavailable until its host reports it gone. Only a run
+  // its host identifies as the record's is stopped.
   restore(entries: readonly SessionEntry[]): void {
     for (const entry of entries) {
-      if (entry.type !== "custom" || entry.customType !== ENTRY_TYPE || !Value.Check(recordSchema, entry.data)) continue;
+      if (entry.type !== "custom" || entry.customType !== AGENTS_ENTRY || !Value.Check(recordSchema, entry.data)) continue;
       const { id } = entry.data.agent;
       if (this.agents.get(id)?.kind === "local") continue;
       this.agents.set(id, entry.data.status === "running" ? { kind: "remote", record: entry.data } : { kind: "ended", record: entry.data });
     }
-    for (const state of this.agents.values()) this.refreshRestored(state);
+    for (const state of this.agents.values()) {
+      if (state.kind === "remote") state.record = policyOf(state.record).identify?.(state.record) ?? state.record;
+      this.refreshRestored(state);
+    }
   }
 }

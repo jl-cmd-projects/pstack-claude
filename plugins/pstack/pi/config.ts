@@ -2,10 +2,12 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
+
+import { isSessionHookOff, readSheetText, splitSheetLines } from "../lib/model-sheet.mjs";
 
 const PARENT_MODEL_ALIASES = ["inherit-parent", "auto"];
 
@@ -14,6 +16,9 @@ export const DEPTH_FLAG = "pstack-depth";
 // Under agentDir, holds each session's agent sessions and prompts. The worktree
 // audit scans it by this name, so a rename must reach that script too.
 export const PSTACK_STATE_DIR = "pstack";
+// The session entry that records an agent, and the message that reports its end.
+export const AGENTS_ENTRY = "pstack-agents";
+export const NOTICE_TYPE = "pstack-agent";
 // Under agentDir, beside the pstack-models.md sheet, holds the user's agent
 // files. Not Pi's `agents`, which other subagent extensions read with their
 // own frontmatter.
@@ -30,17 +35,32 @@ export interface Settings {
   // How long a settled child gets to exit after its stdin closes. It covers a
   // nested child's own shutdown, which stops its agents with killGraceMs each.
   exitGraceMs: number;
+  // How long one command to Orca's or Rex's CLI may take, as may the git command
+  // before an Orca workspace, and how long the one that makes the workspace may.
+  hostCallMs: number;
+  hostCreateMs: number;
 }
+
+const isBunVirtualPath = (path: string, execPath: string) => {
+  const normalized = path.replaceAll("\\", "/");
+  if (normalized.startsWith("/$bunfs/")) return true;
+  const runtime = win32.basename(execPath).toLowerCase();
+  return !/^(node|bun)(\.exe)?$/.test(runtime) && /^[A-Za-z]:\/~BUN\//i.test(normalized);
+};
 
 // Pi re-runs itself for children when it can: the same runtime and CLI script,
 // so a child never picks up a different pi from PATH.
-function piInvocation(): Settings["pi"] {
-  const script = process.argv[1];
-  if (script && !script.startsWith("/$bunfs/") && existsSync(script)) {
-    return { command: process.execPath, args: [script] };
+export function piInvocation({ execPath = process.execPath, argv = process.argv, fileExists = existsSync }: {
+  execPath?: string;
+  argv?: string[];
+  fileExists?: (path: string) => boolean;
+} = {}): Settings["pi"] {
+  const script = argv[1];
+  if (script && !isBunVirtualPath(script, execPath) && fileExists(script)) {
+    return { command: execPath, args: [script] };
   }
-  const exe = basename(process.execPath).toLowerCase();
-  return /^(node|bun)(\.exe)?$/.test(exe) ? { command: "pi", args: [] } : { command: process.execPath, args: [] };
+  const exe = win32.basename(execPath).toLowerCase();
+  return /^(node|bun)(\.exe)?$/.test(exe) ? { command: "pi", args: [] } : { command: execPath, args: [] };
 }
 
 // readDepth is called on each use: pi parses extension flags after it loads
@@ -57,6 +77,8 @@ export function defaultSettings(readDepth: () => number, agentDir = process.env.
     },
     killGraceMs: 5000,
     exitGraceMs: 30_000,
+    hostCallMs: 10_000,
+    hostCreateMs: 60_000,
   };
 }
 
@@ -69,12 +91,13 @@ interface Sheet {
   // Drops agent, send_message, list_agents, stop_agent and /pstack-agents for a
   // profile that delegates through another extension, such as pi-subagents.
   agentToolsOff: boolean;
-  hcHost: boolean;
+  // The names on its `pi agent host:` lines, whether or not hosts.ts knows them.
+  agentHosts: ReadonlySet<string>;
   piModels: Map<string, string>;
 }
 
 export function parseSheet(text: string): Sheet {
-  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const lines = splitSheetLines(text);
   const piModels = new Map<string, string>();
   for (const line of lines) {
     const m = /^pi models:\s*(.*)$/.exec(line.trim());
@@ -86,10 +109,10 @@ export function parseSheet(text: string): Sheet {
   }
   return {
     text,
-    hookOff: lines.some((l) => l === "session hook: off"),
+    hookOff: isSessionHookOff(lines),
     askToolOff: lines.some((l) => l === "pi ask tool: off"),
     agentToolsOff: lines.some((l) => l === "pi agent tools: off"),
-    hcHost: lines.some((l) => l === "pi agent host: hc"),
+    agentHosts: new Set(lines.flatMap((l) => /^pi agent host: (\S+)$/.exec(l)?.[1] ?? [])),
     piModels,
   };
 }
@@ -97,20 +120,19 @@ export function parseSheet(text: string): Sheet {
 // A sheet committed with the project replaces the user's in that project, as the
 // Claude session hook does: the git root of the working directory, or the
 // directory itself when git cannot say (not a repository, or no git).
-// A directory's git root does not change within a process, so it is asked once;
-// the sheet itself is read again on every call.
+// Cache successful lookups. A later git init or a recovered git process can
+// give the same directory a root. The sheet itself is read on every call.
 const gitRoots = new Map<string, string>();
-function projectRoot(cwd: string): string {
+export function projectRoot(cwd: string): string {
   const cached = gitRoots.get(cwd);
   if (cached !== undefined) return cached;
-  let root = cwd;
   try {
-    root = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }).trim();
+    gitRoots.set(cwd, root);
+    return root;
   } catch {
-    // The directory itself is the root, as in the session hook.
+    return cwd;
   }
-  gitRoots.set(cwd, root);
-  return root;
 }
 
 function projectSheetFile(cwd: string): string | undefined {
@@ -120,33 +142,21 @@ function projectSheetFile(cwd: string): string | undefined {
 
 export function readSheet(agentDir: string, cwd?: string): Sheet | undefined {
   const file = (cwd ? projectSheetFile(cwd) : undefined) ?? join(agentDir, "pstack-models.md");
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(file);
-  } catch {
-    // An absent or unreadable sheet leaves the defaults in place, as the session hooks do.
-    return undefined;
-  }
-  // Windows PowerShell 5.1's `>` writes UTF-16 LE with a byte-order mark. A
-  // sheet that is not valid UTF-16 LE counts as absent, as in the session hooks.
-  if (bytes[0] !== 0xff || bytes[1] !== 0xfe) return parseSheet(bytes.toString("utf8"));
-  try {
-    // ignoreBOM keeps the byte-order mark, so parseSheet drops exactly one, as for
-    // UTF-8. A Node built without ICU throws here, and the sheet counts as absent.
-    return parseSheet(new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true }).decode(bytes));
-  } catch {
-    return undefined;
-  }
+  // An absent, unreadable, or invalid UTF-16 LE sheet leaves defaults in place,
+  // as in the session hooks.
+  const text = readSheetText(file);
+  return text === undefined ? undefined : parseSheet(text);
 }
 
 // The parts of models.json the extension reads; the generator checks the rest.
 const singleModelTiers = Type.Object({ default: Type.String(), strongest: Type.String(), worker: Type.String() });
+const modelTables = Type.Record(Type.String(), Type.Record(Type.String(), Type.String()));
 const modelsConfig = Type.Object({
   tiers: Type.Optional(singleModelTiers),
   codex: Type.Optional(singleModelTiers),
   available: Type.Array(Type.String()),
   efforts: Type.Array(Type.String()),
-  pi: Type.Object({ fallback: Type.String(), models: Type.Record(Type.String(), Type.Record(Type.String(), Type.String())) }),
+  pi: Type.Object({ fallback: Type.String(), minimaxFlagship: Type.Optional(Type.String()), preferred: Type.Optional(modelTables), models: modelTables }),
 });
 
 function readModels(modelsFile: string): Static<typeof modelsConfig> {
@@ -190,8 +200,14 @@ export function resolveModel(
     const preferred = tier && models.codex?.[tier];
     if (preferred && registry.find(provider, preferred)) return `${provider}/${preferred}`;
   }
-  const table = models.pi.models[Object.hasOwn(models.pi.models, provider) ? provider : models.pi.fallback];
-  const id = table[requested];
+  if ((provider === "minimax" || provider === "minimax-cn") && requested === models.tiers?.strongest) {
+    const flagship = models.pi.minimaxFlagship;
+    if (flagship && registry.find(provider, flagship)) return `${provider}/${flagship}`;
+  }
+  const column = Object.hasOwn(models.pi.models, provider) ? provider : models.pi.fallback;
+  const newer = models.pi.preferred?.[column]?.[requested];
+  if (newer && registry.find(column, newer.slice(column.length + 1))) return newer;
+  const id = models.pi.models[column][requested];
   if (!id) {
     throw new InvalidValueError(`No Pi model mapped for "${requested}": add a "pi models: ${requested}=<provider>/<id>" line to the override sheet.`);
   }

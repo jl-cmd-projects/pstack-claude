@@ -4,10 +4,11 @@
 // caller looks up.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+import type { Activity } from "./agent-child.ts";
 import type { AgentRecord, EndedRecord } from "./agents.ts";
-import type { Activity } from "./child.ts";
+import { NOTICE_TYPE } from "./config.ts";
+import { hostNamed } from "./hosts.ts";
 
-const NOTICE_TYPE = "pstack-agent";
 export const OUTPUT_CAP_BYTES = 50 * 1024;
 
 export function truncateUtf8(text: string, cap: number): string {
@@ -23,6 +24,12 @@ function header({ agent, ...record }: EndedRecord, transcript: string | undefine
   if (agent.worktree) {
     const state = record.worktreeKept === false ? "no changes; removed" : `branch ${agent.worktree.branch}`;
     lines.push(`worktree: ${agent.worktree.path} (${state})`);
+  }
+  if (agent.hostWorktree?.path) {
+    const branch = agent.hostWorktree.branch ? `branch ${agent.hostWorktree.branch}; ` : "";
+    lines.push(`worktree: ${agent.hostWorktree.path} (${branch}${hostNamed(agent.host).ownCheckout?.removal})`);
+  } else if (agent.hostWorktree && agent.t3ThreadId) {
+    lines.push(`worktree: not reported (isolation "worktree" was asked for, but T3 Code did not report a checkout for the agent's thread, so the agent may have run in the session thread's folder)`);
   }
   if (transcript) lines.push(`transcript: ${transcript}`);
   return lines.join("\n");
@@ -53,7 +60,8 @@ export function listing(records: AgentRecord[], { transcriptOf, activityOf }: Lo
     pid: r.pid,
     startedAt: agent.startedAt,
     endedAt: r.status === "running" ? undefined : r.endedAt,
-    worktree: agent.worktree?.path,
+    worktree: agent.worktree?.path ?? agent.hostWorktree?.path,
+    branch: agent.worktree?.branch ?? agent.hostWorktree?.branch,
     sessionFile: transcriptOf(agent),
     activity: r.status === "running" ? activityOf(agent) : undefined,
   }));
@@ -89,11 +97,11 @@ export function agentsReport(records: AgentRecord[], { transcriptOf, activityOf 
     .join("\n\n");
 }
 
-export function noticeOf(record: EndedRecord, transcript: string | undefined): Parameters<ExtensionAPI["sendMessage"]>[0] {
+export function noticeOf(record: EndedRecord, transcript: string | undefined, triggerTurn: boolean): Parameters<ExtensionAPI["sendMessage"]>[0] {
   return {
     customType: NOTICE_TYPE,
     content: `pstack agent finished.\n${header(record, transcript)}${record.outputFile ? `\nfull output: ${record.outputFile}` : ""}\n\n${report(record)}`,
     display: true,
-    details: { agentId: record.agent.id, status: record.status, exitCode: record.exitCode, outputFile: record.outputFile },
+    details: { agentId: record.agent.id, status: record.status, exitCode: record.exitCode, outputFile: record.outputFile, triggerTurn },
   };
 }

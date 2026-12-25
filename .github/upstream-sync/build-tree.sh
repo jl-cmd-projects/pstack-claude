@@ -6,6 +6,8 @@ fork_commit=$(git rev-parse --verify "$2^{commit}")
 marker=.github/upstream-commit
 fork_hooks=fork/hooks.json
 plugin_hooks=plugins/pstack/hooks/hooks.json
+fork_registry=fork/forks.json
+plugin_registry=tools/forks.json
 fork_patches=fork/patches
 read -ra owned_paths <<< "${FORK_OWNED_PATHS:?}"
 if [ "${#owned_paths[@]}" -eq 0 ]; then
@@ -30,6 +32,16 @@ if git ls-files --error-unmatch -- "$fork_hooks" > /dev/null 2>&1; then
       git hash-object -w --stdin
   )
   git update-index --add --cacheinfo "100644,$merged_hooks_blob,$plugin_hooks"
+fi
+if git ls-files --error-unmatch -- "$fork_registry" > /dev/null 2>&1; then
+  merged_registry_blob=$(
+    jq -s '.[1] as $fork | .[0] | reduce ($fork | to_entries[]) as $component (.;
+      reduce ($component.value | to_entries[]) as $entry (.;
+        .[$component.key][$entry.key] |= if . == null then $entry.value else .why += " " + $entry.value.why end))' \
+      <(git cat-file blob "$upstream_commit:$plugin_registry") <(git cat-file blob ":$fork_registry") |
+      git hash-object -w --stdin
+  )
+  git update-index --add --cacheinfo "100644,$merged_registry_blob,$plugin_registry"
 fi
 git ls-files -z -- "$fork_patches" | sort -z | while IFS= read -r -d '' patch; do
   case "$patch" in

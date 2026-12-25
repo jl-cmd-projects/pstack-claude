@@ -3,8 +3,12 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { validateHooks } from "../tools/generate.mjs";
-import { AGY_HOOKS, MUSE_HOOKS, validateAgyManifest, validateCodexMarketplace, validateCopilotManifest, validateMuseManifest, validatePiPackage } from "../tools/runtimes.mjs";
+import { AGY_HOOKS, validateAgyManifest } from "../tools/harnesses/agy.mjs";
+import { validateCodexMarketplace } from "../tools/harnesses/codex.mjs";
+import { validateCopilotManifest } from "../tools/harnesses/copilot.mjs";
+import { MUSE_HOOKS, validateMuseManifest } from "../tools/harnesses/muse.mjs";
+import { validatePiPackage } from "../tools/harnesses/pi.mjs";
+import { validateHooks } from "../tools/hook-schema.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -47,6 +51,7 @@ describe("validateAgyManifest", () => {
   const manifest = { name: "pstack", logo: "assets/pstack-icon.png" };
   const options = {
     claude: { name: "pstack" },
+    exclude: ["agents"],
     read: () => JSON.stringify(AGY_HOOKS),
     statOf: (rel) => [manifest.logo, "hooks/session-start.sh"].includes(rel) ? { mode: 0o755, isFile: () => true } : null,
   };
@@ -56,6 +61,8 @@ describe("validateAgyManifest", () => {
     expect(() => validateAgyManifest({ ...manifest, name: "other" }, options)).toThrow("!= Claude Code manifest name");
     expect(() => validateAgyManifest({ ...manifest, logo: "missing.png" }, options)).toThrow("missing.png is not a file");
     expect(() => validateAgyManifest(manifest, { ...options, read: () => "{}" })).toThrow("pstack-routing.SessionStart");
+    expect(() => validateAgyManifest(manifest, { ...options, exclude: [] })).toThrow('must exclude top-level "agents"');
+    expect(() => validateAgyManifest(manifest, { ...options, exclude: ["agents", "hooks"] })).toThrow('excluded top-level entry "hooks"');
   });
 
   test("requires the hook script on every host and execute bits on POSIX", () => {

@@ -2,7 +2,7 @@
 // refused, REST answers. The fake gh serves the REST shapes GitHub returned for
 // PR 528 on 2026-11-23, and the proxy's ccr/review_threads route in the shape
 // a cloud session returned for PR 529 that day.
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -14,6 +14,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// Each watch starts about ten processes, which takes seconds on a loaded machine.
+setDefaultTimeout(30_000);
 
 const directories: string[] = [];
 afterEach(() => {
@@ -53,15 +56,28 @@ if (path === prefix + 'pulls/1') {
   value = { object: { sha: 'base' } };
 } else if (path === prefix + 'commits/head/check-runs?per_page=100') {
   const runs = scenario === 'failing' ? [run('build', 'success'), run('test', 'failure')]
+    : scenario === 'two-apps' ? [
+        { ...run('build', 'failure', 10, '2026-11-23T09:00:00Z'), app: { id: 10, slug: 'builder-a' } },
+        { ...run('build', 'success', 11), app: { id: 11, slug: 'builder-b' } },
+      ]
     : scenario === 'pending' ? [run('build', 'success'), run('test')]
     // A cancelled run of a workflow run that a newer one of the same workflow and event replaced.
     : scenario === 'replaced' ? [run('build', 'cancelled', 2, '2026-11-23T09:00:00Z'), run('build', 'success'), run('test', 'success')]
     // Two jobs of one workflow run, started in the same second, one still running.
     : scenario === 'tie' ? [run('build', 'success'), run('build'), run('test', 'success')]
+    // A job of a run cancelled before its matrix expanded, whose name no job of the later run has.
+    : scenario.startsWith('matrix-') ? [run('build-matrix', 'cancelled', 2, '2026-11-23T09:00:00Z'), run('build', 'success'), run('test', 'success')]
     : scenario === 'codeql' ? [run('build', 'success'), run('test', 'success'), run('Analyze (javascript)', null, 3)]
     : scenario === 'copilot-agent' ? [run('build', 'success'), run('test', 'success'), run('copilot-pull-request-reviewer', null, 4)]
     : [run('build', 'success'), run('test', 'success')];
   value = [{ total_count: scenario === 'short-page' ? runs.length + 1 : runs.length, check_runs: runs }];
+} else if (path === prefix + 'actions/runs?head_sha=head&per_page=100' && scenario.startsWith('matrix-')) {
+  // The later run is of the same workflow when it replaced the cancelled one, and of another when not.
+  const workflowRun = (id, workflowId, conclusion, created) => ({ id, check_suite_id: id, workflow_id: workflowId, name: 'CI', event: 'pull_request', path: '.github/workflows/ci-' + workflowId + '.yml', head_sha: 'head', status: 'completed', conclusion, created_at: created });
+  value = [{ total_count: 2, workflow_runs: [
+    workflowRun(1, scenario === 'matrix-replaced' ? 100 : 200, 'success', '2026-11-23T10:00:00Z'),
+    workflowRun(2, 100, 'cancelled', '2026-11-23T09:00:00Z'),
+  ] }];
 } else if (path === prefix + 'actions/runs?head_sha=head&per_page=100') {
   value = [{ total_count: 4, workflow_runs: [
     { id: 1, check_suite_id: 1, name: 'CI', event: 'pull_request', path: '.github/workflows/ci.yml' },
@@ -79,7 +95,12 @@ if (path === prefix + 'pulls/1') {
   // 12 starts a thread the route did not return.
   value = [scenario === 'missing-thread' ? [comment(11), comment(12)] : [comment(11)]];
 } else if (path === prefix + 'commits/head/check-suites?per_page=100') {
-  value = [{ total_count: 1, check_suites: [{ id: 1, head_sha: 'head', status: 'completed', conclusion: 'success', app: { slug: 'github-actions', name: 'GitHub Actions' }, latest_check_runs_count: 2 }] }];
+  if (scenario === 'two-apps') {
+    const suites = [[10, 'builder-a', 'failure'], [11, 'builder-b', 'success']].map(([id, slug, conclusion]) => ({
+      id, app: { id, name: slug, slug }, head_sha: 'head', status: 'completed', conclusion, latest_check_runs_count: 1,
+    }));
+    value = [{ total_count: suites.length, check_suites: suites }];
+  } else value = [{ total_count: 1, check_suites: [{ id: 1, head_sha: 'head', status: 'completed', conclusion: 'success', app: { slug: 'github-actions', name: 'GitHub Actions' }, latest_check_runs_count: 2 }] }];
 } else { console.error('unexpected fixture command: ' + JSON.stringify(args)); process.exit(1); }
 console.log(JSON.stringify(value));
 `;
@@ -100,21 +121,10 @@ function watch(scenario: string, extra: string[] = []) {
   writeFileSync(callsFile, "");
   const result = spawnSync(
     process.execPath,
-    [
-      entry,
-      "--owner",
-      "owner",
-      "--repo",
-      "repo",
-      "--pr",
-      "1",
-      "--timeout",
-      "2",
-      ...extra,
-    ],
+    [entry, "--owner", "owner", "--repo", "repo", "--pr", "1", ...extra],
     {
       encoding: "utf8",
-      timeout: 6000,
+      timeout: 20_000,
       env: {
         PATH: `${bin}:${process.env.PATH}`,
         WATCH_FIXTURE: scenario,
@@ -202,6 +212,12 @@ it("reports failing and pending check runs from REST", () => {
   });
 });
 
+it("keeps a failing check when another app passes a check of the same name", () => {
+  const { status, verdict } = watch("two-apps");
+  expect(status).toBe(4);
+  expect(verdict.kind).toBe("BLOCKER");
+});
+
 it("keeps only the newest run per name, workflow, and event, as gh pr checks does", () => {
   const { verdict } = watch("replaced", ["--status-only"]);
   expect(verdict.rows[0].ci).toMatchObject({ kind: "ci-clean", failed: [] });
@@ -211,6 +227,18 @@ it("keeps only the newest run per name, workflow, and event, as gh pr checks doe
         `${check.name}/${check.workflow}`
     )
   ).toEqual(["build/CI", "test/CI"]);
+});
+
+it("drops a cancelled job that a later run of its workflow replaced, and keeps one that no later run replaced", () => {
+  expect(
+    watch("matrix-replaced", ["--status-only"]).verdict.rows[0].ci
+  ).toMatchObject({ kind: "ci-clean", failed: [] });
+  expect(
+    watch("matrix-alone", ["--status-only"]).verdict.rows[0].ci
+  ).toMatchObject({
+    kind: "ci-failing",
+    failed: [expect.objectContaining({ name: "build-matrix" })],
+  });
 });
 
 it("counts CodeQL's dynamic workflow, as GitHub's rollup does, and leaves out Copilot's review agent", () => {
@@ -235,7 +263,7 @@ it("never reports ready when a thread is missing from the route or a list page i
     ["missing-thread", "review comment 12"],
     ["full-page", "the last page is full"],
   ] as const) {
-    const { verdict } = watch(scenario);
+    const { verdict } = watch(scenario, ["--max-query-errors", "1"]);
     expect({ scenario, kind: verdict.kind }).not.toEqual({
       scenario,
       kind: "READY",
@@ -246,7 +274,7 @@ it("never reports ready when a thread is missing from the route or a list page i
 
 it("never reports ready when a page is short or the thread route has another shape", () => {
   for (const scenario of ["short-page", "thread-shape"]) {
-    const { verdict } = watch(scenario);
+    const { verdict } = watch(scenario, ["--max-query-errors", "1"]);
     expect({ scenario, kind: verdict.kind }).not.toEqual({
       scenario,
       kind: "READY",

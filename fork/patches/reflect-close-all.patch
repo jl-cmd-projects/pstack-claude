@@ -1,12 +1,13 @@
 diff --git a/plugins/pstack/skills/reflect/SKILL.md b/plugins/pstack/skills/reflect/SKILL.md
-index dcb12f2..f817766 100644
+index b5033d2..3ed2577 100644
 --- a/plugins/pstack/skills/reflect/SKILL.md
 +++ b/plugins/pstack/skills/reflect/SKILL.md
-@@ -29,5 +29,7 @@ It prints the first path whose opening typed prompt carries the fragment. Do not
+@@ -45,6 +45,8 @@ The index is JSONL with typed prompts and compaction summaries in order, each wi
  
  Present Accepted (problem, proposal, skill), Rejected (reason) and Backlog, and wait for approval before editing any skill.
  
 +Close-all mode: when the user asks to close every finding in this run, that ask approves every Accepted row and replaces filing the Backlog. Draft a fix for each Accepted and Backlog row: an Accepted fix follows its skill routing, and a Backlog fix builds the mechanism its item suggests. Send each finding with its draft fix to two independent verifier agents, which confirm the fix, correct it, or reject it. A corrected fix goes back to the other verifier and lands once that verifier confirms it. Land the verified fixes and leave no open-issue list. Any other row, where a verifier rejects the draft or a correction, goes back to the user with each verifier's reason.
 +
+ If the request includes a decision question, answer it yourself as a separate deliverable after synthesizing the findings, using transcript evidence to explain the decision. Give that answer before waiting for edit approval.
  
- Never edit a skill under `plugins/cache/`. Before approval, show its destination, `.claude/skills/<skill>/` or `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/<skill>/`. For a pstack skill, also say that the copy becomes a separate skill named `<skill>`, beside the plugin's own copy (`pstack:<skill>` on Claude Code). pstack's routing can keep invoking the plugin's copy, so the edit is certain to apply only when the copy is invoked by its own name. After approval, copy the skill folder there and edit the copy. Never open a PR or push.
+ 
