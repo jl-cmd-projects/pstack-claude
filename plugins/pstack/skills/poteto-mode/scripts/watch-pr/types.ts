@@ -1,4 +1,5 @@
 import type { LandingRevision } from "./landing.ts";
+import type { HeadRuns } from "./workflow-runs.ts";
 declare const prNumberBrand: unique symbol;
 export type PrNumber = number & { readonly [prNumberBrand]: "PrNumber" };
 export type NonEmpty<T> = readonly [T, ...T[]];
@@ -187,7 +188,7 @@ export interface CiUnreported {
   readonly kind: "ci-unreported";
   readonly failed: readonly [];
   readonly pending: readonly [];
-  readonly hadPreviousPassingCi: false;
+  readonly hadPreviousPassingCi: boolean;
 }
 export type CiState =
   | CiFailing
@@ -490,6 +491,7 @@ export interface GitHubReader {
     checksRead: CheckRead["kind"],
     expectedApps: readonly string[]
   ): Promise<SuiteRead>;
+  workflowRunPages(context: PrContext, head: string): Promise<HeadRuns>;
 }
 export interface PollingOptions {
   readonly interval: number;
@@ -499,4 +501,6 @@ export interface PollingOptions {
   readonly allowDraft: boolean;
   /** App slugs from --expect-app, whose queued suite with no runs counts as pending. */
   readonly expectedApps?: readonly string[];
+  /** The commit from --head, a full or short SHA; a read that reports another head retries. */
+  readonly expectedHead?: string;
 }

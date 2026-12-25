@@ -1,0 +1,79 @@
+{
+  "pstack": {
+    "plugins/pstack/skills/automate-me/SKILL.md": {
+      "kind": "policy",
+      "why": "Shortens the skill description to 200 characters or less and keeps its triggers.",
+      "since": "0.9.113",
+      "upstream": "not-proposed"
+    },
+    "plugins/pstack/skills/blast-radius/SKILL.md": {
+      "why": "Shortens the description to 200 characters or less and keeps its triggers."
+    },
+    "plugins/pstack/skills/correct/SKILL.md": {
+      "kind": "policy",
+      "why": "Shortens the skill description to 200 characters or less and keeps its triggers.",
+      "since": "0.9.113",
+      "upstream": "not-proposed"
+    },
+    "plugins/pstack/skills/create-formal-verification-skill/SKILL.md": {
+      "kind": "policy",
+      "why": "Shortens the skill description to 200 characters or less and keeps its triggers.",
+      "since": "0.9.113",
+      "upstream": "not-proposed"
+    },
+    "plugins/pstack/skills/create-verification-skill/SKILL.md": {
+      "why": "Shortens the description to 200 characters or less and keeps its triggers."
+    },
+    "plugins/pstack/skills/how/SKILL.md": {
+      "kind": "policy",
+      "why": "Shortens the skill description to 200 characters or less and keeps its triggers.",
+      "since": "0.9.113",
+      "upstream": "not-proposed"
+    },
+    "plugins/pstack/skills/maintain-formal-verification-skill/SKILL.md": {
+      "kind": "policy",
+      "why": "Shortens the skill description to 200 characters or less and keeps its triggers.",
+      "since": "0.9.113",
+      "upstream": "not-proposed"
+    },
+    "plugins/pstack/skills/maintain-verification-skill/SKILL.md": {
+      "kind": "policy",
+      "why": "Finds the target page from a session the args name, looks for it on origin/main, open PR heads, then sibling worktrees, and reports a duplicate or untracked driver before any feature-map edit.",
+      "since": "0.9.99",
+      "upstream": "not-proposed"
+    },
+    "plugins/pstack/skills/poteto-mode/playbooks/autopilot-stack.md": {
+      "why": "This fork bases every PR on trunk, so a PR that builds on another waits for that PR to merge and then branches from the updated trunk, lands a shared helper first as its own PR, and stacks only when every direct path is proven unworkable and the stacked PR names each path tried. It lists waiting PRs beside the verdicts."
+    },
+    "plugins/pstack/skills/poteto-mode/playbooks/feature.md": {
+      "why": "This fork lands each PR on trunk through Shipping before the next PR opens, while delegates inside one PR may build on its unmerged commits."
+    },
+    "plugins/pstack/skills/poteto-mode/playbooks/hillclimb.md": {
+      "kind": "policy",
+      "why": "Opens the accepted commits in the order they landed, with no stacked base, so each one can land on trunk.",
+      "since": "0.9.155",
+      "upstream": "not-proposed"
+    },
+    "plugins/pstack/skills/poteto-mode/playbooks/opening-a-pr.md": {
+      "why": "This fork bases each PR on trunk, so a follow-up branches from trunk after the PR it builds on merges."
+    },
+    "plugins/pstack/skills/poteto-mode/playbooks/shipping.md": {
+      "why": "This fork lands each verified PR straight onto trunk, watches each PR on its own, and moves chain capture, bottom-up landing, retarget and replay, and the queued-stack watcher to a last-resort stack section."
+    },
+    "plugins/pstack/skills/recall/SKILL.md": {
+      "why": "Shortens the description to 200 characters or less and keeps its triggers."
+    },
+    "plugins/pstack/skills/reflect/SKILL.md": {
+      "why": "This fork adds a close-all mode that fixes and independently verifies every row in the same run."
+    },
+    "plugins/pstack/skills/show-me-your-work/SKILL.md": {
+      "why": "Shortens the description to 200 characters or less and keeps its triggers."
+    },
+    "plugins/pstack/skills/why/SKILL.md": {
+      "kind": "policy",
+      "why": "Shortens the skill description to 200 characters or less and keeps its triggers.",
+      "since": "0.9.113",
+      "upstream": "not-proposed"
+    }
+  }
+}

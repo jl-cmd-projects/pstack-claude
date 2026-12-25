@@ -3,9 +3,10 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { install } from "../../plugins/pstack/pi/index.ts";
+import pstack, { install } from "../../plugins/pstack/pi/index.ts";
+import { settledRun } from "../../plugins/pstack/pi/tab-child.ts";
 import { chmodDeniesReads } from "../session-hook-sheets.mjs";
-import { agentBody, agentEntry, fakeCtx, fakePi, flag, gitRepo, listAgents, pluginRoot, recordWith, restore, useWorld, waitFor } from "./harness.mjs";
+import { agentBody, agentEntry, fakeCtx, fakePi, flag, gitRepo, listAgents, pluginRoot, recordWith, restore, useWorld, waitFor, withEnv } from "./harness.mjs";
 
 const setup = useWorld();
 
@@ -180,6 +181,25 @@ describe("agent tool", () => {
     expect(resumed.entries).toEqual([]);
   });
 
+  test.skipIf(!chmodDeniesReads)("a failed hc launch releases its new worktree and records the error", async () => {
+    const { w, pi, ctx } = setup({ sheet: "pi agent host: hc\n" });
+    const git = gitRepo(w.cwd);
+    const sessionDir = join(w.agentDir, "pstack", ctx.sessionManager.getSessionId(), "agents");
+    mkdirSync(sessionDir, { recursive: true });
+    chmodSync(sessionDir, 0o500);
+    try {
+      const launch = () => pi.call("agent", { description: "isolated", prompt: "work", isolation: "worktree" }, ctx);
+      await withEnv({ HC_TERMINAL_ID: "fixture" }, () => expect(launch()).rejects.toMatchObject({ code: "EACCES" }));
+      expect(git("worktree", "list").split("\n")).toHaveLength(1);
+      expect(git("branch", "--list", "worktree-agent-*")).toBe("");
+      expect(pi.entries.map((entry) => entry.data)).toEqual([
+        expect.objectContaining({ status: "failed", worktreeKept: false, finalText: expect.stringContaining(".env") }),
+      ]);
+    } finally {
+      chmodSync(sessionDir, 0o700);
+    }
+  });
+
   test("a system prompt file that cannot be written fails a fresh launch, recorded as failed, before a worktree or its branch is made", async () => {
     const { w, pi, ctx } = setup();
     const git = gitRepo(w.cwd);
@@ -194,6 +214,28 @@ describe("agent tool", () => {
     expect(git("worktree", "list").split("\n")).toHaveLength(1);
     expect(git("branch", "--list").split("\n")).toHaveLength(1);
     expect(w.invocations()).toEqual([]);
+  });
+
+  test("an agent whose directory is now a file fails with an error that names it", async () => {
+    const { w, pi, ctx } = setup();
+    rmSync(w.cwd, { recursive: true });
+    writeFileSync(w.cwd, "");
+    const launch = (params) => pi.call("agent", { description: "no directory", prompt: "x", ...params }, ctx);
+    const named = `in ${w.cwd}: not a directory (ENOTDIR)`;
+    await expect(launch({ isolation: "worktree" })).rejects.toThrow(named);
+    await expect(launch({})).rejects.toThrow(named);
+    expect(pi.entries.at(-1).data.status).toBe("failed");
+  });
+
+  test("an agent whose directory no longer exists fails with an error that names it, not a missing pi", async () => {
+    const { w, pi, ctx } = setup();
+    rmSync(w.cwd, { recursive: true });
+    const launch = (params) => pi.call("agent", { description: "no directory", prompt: "x", ...params }, ctx);
+    const named = `in ${w.cwd}: no such directory (ENOENT)`;
+    await expect(launch({ isolation: "worktree" })).rejects.toThrow(named);
+    const result = await launch({});
+    expect(result.details.status).toBe("failed");
+    expect(result.content[0].text).toContain(named);
   });
 });
 
@@ -267,6 +309,37 @@ describe("model resolution", () => {
     expect(w.invocations().map((inv) => flag(inv, "--mode"))).toEqual(["rpc"]);
   });
 
+  test("an RPC agent stays one when messaged inside herdr-core, and an hc agent messaged outside it resumes as an RPC child", async () => {
+    const terminal = process.env.HC_TERMINAL_ID;
+    delete process.env.HC_TERMINAL_ID;
+    try {
+      const { w, pi, ctx } = setup({ sheet: "pi agent host: hc\n" });
+      await pi.call("agent", { description: "r", prompt: "x" }, ctx);
+      const ended = pi.entries.at(-1).data;
+      expect(ended.agent.host).toBe("rpc");
+      await withEnv({ HC_TERMINAL_ID: "t-test" }, () => pi.call("send_message", { to: ended.agent.id, message: "more" }, ctx));
+      await w.until("invocation", 2);
+      const resumed = await restore(w, [agentEntry(recordWith(ended, { agent: { host: "hc" } }))]);
+      await resumed.call("send_message", { to: ended.agent.id, message: "again" }, ctx);
+      await w.until("invocation", 3);
+      expect(w.invocations().map((inv) => flag(inv, "--mode"))).toEqual(["rpc", "rpc", "rpc"]);
+      await waitFor(() => resumed.entries.at(-1)?.data.status === "completed");
+      const running = resumed.entries.findLast((e) => e.data.status === "running").data;
+      expect(running).toMatchObject({ agent: { host: "hc" } });
+      expect(running.host).toBeUndefined();
+    } finally {
+      if (terminal !== undefined) process.env.HC_TERMINAL_ID = terminal;
+    }
+  });
+
+  test("a running RPC agent's record leaves host unset, the only form an older pstack restores besides hc", async () => {
+    const { pi, ctx } = setup();
+    await pi.call("agent", { description: "r", prompt: "x" }, ctx);
+    const running = pi.entries.find((e) => e.data.status === "running").data;
+    expect(running.agent.host).toBe("rpc");
+    expect("host" in JSON.parse(JSON.stringify(running))).toBe(false);
+  });
+
   test("a worktree agent's host comes from the session's sheet, not the worktree's checkout", async () => {
     const { w, pi, ctx } = setup({ sheet: "pi agent host: hc\n" });
     gitRepo(w.cwd);
@@ -283,4 +356,48 @@ describe("model resolution", () => {
     }
     expect(w.invocations().map((inv) => flag(inv, "--mode"))).toEqual(["rpc"]);
   });
+});
+
+test("a tab that cannot write the settle entry requests shutdown", async () => {
+  const { w, ctx } = setup();
+  const pi = fakePi();
+  let shutdown = false;
+  await withEnv({ PI_CODING_AGENT_DIR: w.agentDir }, () => pstack({
+    ...pi.api,
+    registerFlag() {},
+    getFlag: (name) => name === "pstack-tab-run" ? "current" : undefined,
+    appendEntry() { throw new Error("disk full"); },
+  }));
+  try {
+    await expect(pi.emit("agent_settled", { aborted: false }, { ...ctx, shutdown: () => { shutdown = true; } })).rejects.toThrow("disk full");
+    expect(shutdown).toBe(true);
+  } finally {
+    await pi.emit("session_shutdown", {}, ctx);
+  }
+});
+
+test("only the current tab launch can settle its latest reply", async () => {
+  const { w, ctx } = setup();
+  const pi = fakePi();
+  const flags = new Map();
+  await withEnv({ PI_CODING_AGENT_DIR: w.agentDir }, () => pstack({
+    ...pi.api, registerFlag: (name) => flags.set(name, undefined), getFlag: (name) => flags.get(name),
+  }));
+  try {
+    await pi.emit("agent_settled", { aborted: false }, ctx);
+    expect(pi.entries).toEqual([]);
+    expect(flags.has("pstack-tab-run")).toBe(true);
+    flags.set("pstack-tab-run", "current");
+    const turn = [{ type: "message", message: { role: "user" } }, { type: "message", message: { role: "assistant", stopReason: "stop" } }];
+    await pi.emit("agent_settled", { aborted: false }, ctx);
+    const entries = [...turn, ...pi.entries];
+    expect(settledRun(entries, 0, "Rex", "current")).toEqual({ interruption: undefined });
+    expect(settledRun(entries, 0, "Rex", "other")).toBeUndefined();
+    expect(settledRun(entries, 1, "Rex", "current")).toBeUndefined();
+    expect(settledRun([...entries, ...turn], 1, "Rex", "current")).toBeUndefined();
+    await pi.emit("agent_settled", { aborted: true }, ctx);
+    expect(settledRun([...turn, pi.entries.at(-1)], 0, "Rex", "current")).toEqual({ interruption: "stopped in Rex" });
+  } finally {
+    await pi.emit("session_shutdown", {}, ctx);
+  }
 });

@@ -6,11 +6,12 @@ import { dirname, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import zlib from "node:zlib";
 
-import { candidates } from "../plugins/pstack/skills/reflect/scripts/find-transcript.mjs";
+import { candidates } from "../plugins/pstack/skills/reflect/scripts/script-lib.mjs";
 
 import { defaultSettings, PSTACK_STATE_DIR } from "../plugins/pstack/pi/config.ts";
 import { audit, classify, defaultTranscriptRoots, duSize, lastChats, pathSpellings, symlinkTargets } from "../plugins/pstack/skills/poteto-mode/scripts/worktree-audit.mjs";
 import { removeDuring } from "./remove-during.mjs";
+import { scratch } from "./scratch.mjs";
 
 // Every runtime directory at its default under home, whatever this shell has set.
 const noEnv = { claudeConfigDir: "", codexHome: "", piAgentDir: "", copilotHome: "" };
@@ -118,11 +119,9 @@ describe("classify", () => {
   }
 });
 
-const fixtures = [];
 const locked = [];
 afterEach(() => {
   for (const path of locked.splice(0)) chmodSync(path, 0o755);
-  for (const root of fixtures.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 const git = (...args) =>
@@ -139,8 +138,7 @@ function commit(worktree, message, content = `${message}\n`) {
 function createFixture({ trunk = "main", cloneArgs = [] } = {}) {
   // git reports resolved worktree paths; macOS tmpdir() sits behind the /var symlink.
   // Windows git reports long names where realpathSync keeps 8.3 ones like RUNNER~1.
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "worktree-audit-test-")));
-  fixtures.push(root);
+  const root = realpathSync.native(scratch("worktree-audit-test-"));
   const seed = join(root, "seed");
   git("init", `--initial-branch=${trunk}`, seed);
   commit(seed, "base");
@@ -168,12 +166,13 @@ function writeTranscript(fixture, rel, worktree, mtimeSeconds) {
   if (mtimeSeconds) utimesSync(path, mtimeSeconds, mtimeSeconds);
 }
 
-function runAudit(fixture, { prs = [], gh, transcripts = [fixture.transcripts] } = {}) {
+function runAudit(fixture, { prs = [], gh, transcripts = [fixture.transcripts], opencodeApi } = {}) {
   const warnings = [];
   const calls = [];
   const output = audit({
     repo: fixture.repo,
     transcripts,
+    opencodeApi,
     warn: (line) => warnings.push(line),
     gh: gh ?? ((args, cwd) => {
       calls.push({ args, cwd });
@@ -196,6 +195,70 @@ function rowUnderNode(fixture, worktree) {
   return rowFor(run.stdout.trimEnd().split("\n").map((line) => line.split("\t")), worktree);
 }
 const head = (worktree) => git("-C", worktree, "rev-parse", "HEAD");
+
+test("counts OpenCode's current Location at or under a worktree in the audited project", () => {
+  const fixture = createFixture();
+  const original = addWorktree(fixture, "original");
+  const assigned = addWorktree(fixture, "assigned");
+  const other = addWorktree(fixture, "assigned-other");
+  const host = addWorktree(fixture, "host");
+  const outer = addWorktree(fixture, "outer");
+  const inner = addWorktree(fixture, "outer/inner", "-b", "outer-inner");
+  const updated = Date.now();
+  const moved = { id: "ses_moved", parentID: "ses_parent", projectID: "project", location: { directory: assigned }, time: { updated } };
+  const { rows, warnings } = runAudit(fixture, {
+    opencodeApi: (path) => {
+      const url = new URL(path, "http://localhost");
+      if (url.pathname === "/api/location") return { directory: gitPath(fixture.repo), project: { id: "project" } };
+      if (url.searchParams.has("cursor")) return { data: [moved], cursor: { next: null } };
+      return {
+        data: [
+          { ...moved, id: "ses_elsewhere", location: { directory: other }, title: original },
+          { ...moved, id: "ses_other_project", projectID: "unrelated", location: { directory: original } },
+          { ...moved, id: "ses_nested", location: { directory: `${host}/nested/deeper` } },
+          { ...moved, id: "ses_inner", location: { directory: `${inner}/src` } },
+          { ...moved, id: "ses_sibling", location: { directory: `${original}-sibling/src` } },
+        ],
+        cursor: { next: "page+2/=" },
+      };
+    },
+  });
+  expect(warnings).toEqual([]);
+  expect(rowFor(rows, assigned).slice(6, 8)).toEqual([ymd(updated / 1000), "verify-recent-chat"]);
+  expect(rowFor(rows, other).slice(6, 8)).toEqual([ymd(updated / 1000), "verify-recent-chat"]);
+  expect(rowFor(rows, host).slice(6, 8)).toEqual([ymd(updated / 1000), "verify-recent-chat"]);
+  expect(rowFor(rows, inner).slice(6, 8)).toEqual([ymd(updated / 1000), "verify-recent-chat"]);
+  // Removing outer would remove inner's files too. Its bucket is hold-untracked from the nested checkout.
+  expect(rowFor(rows, outer)[6]).toBe(ymd(updated / 1000));
+  expect(rowFor(rows, original).slice(6, 8)).toEqual(["-", "safe"]);
+});
+
+test("distinguishes an empty OpenCode list from unavailable or partial metadata", () => {
+  const fixture = createFixture();
+  const assigned = addWorktree(fixture, "assigned");
+  const quiet = addWorktree(fixture, "quiet");
+  const updated = Date.now();
+  const run = (page) => runAudit(fixture, {
+    opencodeApi: (path) => path.startsWith("/api/location?")
+      ? { directory: gitPath(fixture.repo), project: { id: "project" } }
+      : page(path),
+  });
+  const empty = run(() => ({ data: [], cursor: { next: null } }));
+  expect(rowFor(empty.rows, quiet).slice(6, 8)).toEqual(["-", "safe"]);
+  expect(empty.warnings).toEqual([]);
+
+  const unavailable = run(() => { throw new Error("service unavailable"); });
+  expect(rowFor(unavailable.rows, quiet).slice(6, 8)).toEqual(["?", "review"]);
+  expect(unavailable.warnings[0]).toContain("OpenCode");
+
+  const partial = run((path) => path.includes("cursor=") ? { data: [] } : {
+    data: [{ id: "ses_assigned", projectID: "project", location: { directory: assigned }, time: { updated } }],
+    cursor: { next: "next-page" },
+  });
+  expect(rowFor(partial.rows, quiet).slice(6, 8)).toEqual(["?", "review"]);
+  expect(rowFor(partial.rows, assigned).slice(6, 8)).toEqual([ymd(updated / 1000), "verify-recent-chat"]);
+  expect(partial.warnings[0]).toContain("OpenCode");
+});
 
 test("audits every worktree of a fixture repo end to end", () => {
   const fixture = createFixture();
@@ -459,8 +522,7 @@ test.skipIf(noChmod)("an inaccessible default transcript root keeps a recently u
 
 describe("lastChats matches a path as JSONL spells it, never a sibling's prefix", () => {
   const scan = (path, cwd, spellings = [path]) => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "worktree-audit-chats-")));
-    fixtures.push(root);
+    const root = realpathSync(scratch("worktree-audit-chats-"));
     mkdirSync(join(root, "2026/10/05"), { recursive: true });
     writeFileSync(join(root, "2026/10/05/rollout.jsonl"), `${JSON.stringify({ cwd })}\n`);
     return lastChats([root], new Map([[path, spellings]])).has(path);
@@ -525,15 +587,13 @@ describe("lastChats matches a path as JSONL spells it, never a sibling's prefix"
 
 describe("pathSpellings", () => {
   test("a worktree whose directory is gone keeps git's spelling", () => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "worktree-audit-gone-")));
-    fixtures.push(root);
+    const root = realpathSync(scratch("worktree-audit-gone-"));
     expect(pathSpellings(join(root, "missing/worktree"))).toEqual([join(root, "missing/worktree")]);
   });
 
   describe.skipIf(noSymlinks)("a worktree under a symlinked ancestor", () => {
     const layout = () => {
-      const root = realpathSync(mkdtempSync(join(tmpdir(), "worktree-audit-links-")));
-      fixtures.push(root);
+      const root = realpathSync(scratch("worktree-audit-links-"));
       mkdirSync(join(root, "real/worktree"), { recursive: true });
       symlinkSync(join(root, "real"), join(root, "link"));
       return root;
@@ -736,8 +796,7 @@ describe("default transcripts roots", () => {
 });
 
 test.skipIf(noNode)("a transcript removed after it was listed drops out of the chat scan (skipped without node)", () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "worktree-audit-test-")));
-  fixtures.push(dir);
+  const dir = realpathSync(scratch("worktree-audit-test-"));
   const chat = (name, mtimeSeconds) => {
     const path = join(dir, name);
     writeFileSync(path, `${JSON.stringify({ cwd: "/x/wt" })}\n`);
@@ -947,8 +1006,7 @@ describe("a branch with several PR records", () => {
 });
 
 test("the CLI exits 1 outside a git repo", () => {
-  const outside = realpathSync(mkdtempSync(join(tmpdir(), "worktree-audit-outside-")));
-  fixtures.push(outside);
+  const outside = realpathSync(scratch("worktree-audit-outside-"));
   const result = spawnSync("node", [script, outside, outside], { encoding: "utf8" });
   expect(result.status).toBe(1);
   expect(result.stderr).toBe("not in a git repo; pass a repo path\n");

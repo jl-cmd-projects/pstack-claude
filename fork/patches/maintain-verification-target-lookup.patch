@@ -1,8 +1,8 @@
 diff --git a/plugins/pstack/skills/maintain-verification-skill/SKILL.md b/plugins/pstack/skills/maintain-verification-skill/SKILL.md
-index 714455b..c7f46af 100644
+index 442072f..9f5fc86 100644
 --- a/plugins/pstack/skills/maintain-verification-skill/SKILL.md
 +++ b/plugins/pstack/skills/maintain-verification-skill/SKILL.md
-@@ -29,7 +29,7 @@ Only edit the verification skill's own directory (its SKILL.md, features/, and a
+@@ -33,7 +33,7 @@ Only edit the verification skill's own directory (its SKILL.md, features/, and a
  
  ## Pass
  
