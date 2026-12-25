@@ -87,7 +87,7 @@ rebuild_with_cursor_pin() {
   repo_root=$(pwd)
   git_dir=$(git rev-parse --absolute-git-dir)
   scratch=$(mktemp -d)
-  trap 'rm -rf "$scratch"' EXIT
+  trap "rm -rf $(printf '%q' "$scratch")" EXIT
   mkdir -p "$scratch/work"
   GIT_DIR="$git_dir" GIT_INDEX_FILE="$scratch/index" git read-tree "$base_tree"
   (

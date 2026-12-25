@@ -73,8 +73,17 @@ cd "$fork_repo"
 printf '{"components":{"pstack":{"sha":"2222222"}}}\n' > tools/upstream.json
 printf 'cursor-2222222\n' > plugins/pstack/skill.md
 git add tools/upstream.json plugins/pstack/skill.md
-if ! bash .github/upstream-sync/local-sync.sh check > /dev/null 2>&1; then
-  echo "FAIL clean cursor pin advance failed check"
+check_tmp="$sandbox/check-tmp"
+mkdir -p "$check_tmp"
+check_err=""
+if ! check_err=$(TMPDIR="$check_tmp" bash .github/upstream-sync/local-sync.sh check 2>&1 >/dev/null); then
+  echo "FAIL clean cursor pin advance failed check: $check_err"
+  failures=$((failures + 1))
+elif grep -q "unbound variable" <<< "$check_err"; then
+  echo "FAIL check printed unbound variable on stderr: $check_err"
+  failures=$((failures + 1))
+elif [ -n "$(ls -A "$check_tmp")" ]; then
+  echo "FAIL check leaked temporary directory in TMPDIR: $(ls -A "$check_tmp")"
   failures=$((failures + 1))
 fi
 
@@ -101,8 +110,14 @@ if [ "$merged_pin" != "2222222" ] || [ "$merged_skill" != "cursor-2222222" ]; th
   echo "FAIL merge skipped cursor-only update: pin=$merged_pin skill=$merged_skill"
   failures=$((failures + 1))
 fi
-if ! bash .github/upstream-sync/local-sync.sh check > /dev/null 2>&1; then
-  echo "FAIL check failed after cursor-only merge"
+if ! check_err=$(TMPDIR="$check_tmp" bash .github/upstream-sync/local-sync.sh check 2>&1 >/dev/null); then
+  echo "FAIL check failed after cursor-only merge: $check_err"
+  failures=$((failures + 1))
+elif grep -q "unbound variable" <<< "$check_err"; then
+  echo "FAIL check after cursor-only merge printed unbound variable: $check_err"
+  failures=$((failures + 1))
+elif [ -n "$(ls -A "$check_tmp")" ]; then
+  echo "FAIL check after cursor-only merge leaked TMPDIR: $(ls -A "$check_tmp")"
   failures=$((failures + 1))
 fi
 
